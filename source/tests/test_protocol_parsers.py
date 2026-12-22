@@ -356,7 +356,7 @@ class TestXrayProtocolParsers:
             "hysteria2://token@hy.example.com:443?sni=hy.example.com",
         ]
 
-        config, port_map = tester.create_multi_config(urls, base_port=45000)
+        config, port_map = tester.create_multi_config(urls, base_port=25000)
 
         assert config is not None
         assert set(port_map.values()) == set(urls)

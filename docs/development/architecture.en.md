@@ -76,7 +76,7 @@ main.py                          # Entry point, CLI, orchestration
   │   ├── benchmark_configs.py
   │   ├── test_telegram_proxies.py
   │   └── setup-vps.sh
-  └── tests/                     # 1572 tests in 46 files
+  └── tests/                     # 1565 tests in 46 files
 ```
 
 ## Processing pipeline

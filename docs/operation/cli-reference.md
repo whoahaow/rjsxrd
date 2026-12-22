@@ -41,11 +41,9 @@ python main.py [OPTIONS]
 
 | Флаг | Описание |
 |------|----------|
-| _(без флага)_ | Xray-core: запуск отдельного процесса Xray на каждый конфиг, HTTP-тест через SOCKS5. Максимальная точность. |
+| _(без флага)_ | Xray-core: shared-Xray batch-верификация (один Xray на N конфигов, HTTP-тест через SOCKS5). |
 | `--tcp-ping` | TCP-пинг: быстрое тестирование через TCP-соединение к host:port. В 10-20x быстрее Xray. Неявно включает `--skip-xray`. |
 | `--skip-xray` | Пропуск верификации — только raw-файлы без проверки |
-| `--batch-mode` | Batch-режим: один Xray на N конфигов (shared Xray, меньше RAM). Переопределяет XRAY_BATCH_MODE. |
-| `--single-mode` | Single-режим: один Xray на конфиг (больше изоляции). Переопределяет XRAY_BATCH_MODE. |
 
 **Сравнение режимов верификации:**
 
@@ -111,13 +109,10 @@ python main.py --dry-run --no-proxy-check --verbose
 | `VALIDATION_TCP_CONCURRENCY` | 300 | Параллельность TCP-пинга |
 | `VALIDATION_HTTP_CONCURRENCY` | 20 | Параллельность HTTP-проверок |
 | `VALIDATION_MAX_WORKERS` | 200 | Максимум потоков верификации |
-| `ASYNC_CONCURRENCY_WIN32` | 50 | Параллельность Xray на Windows |
-| `ASYNC_CONCURRENCY_LINUX` | 300 | Параллельность Xray на Linux |
 | `VALIDATION_TCP_TIMEOUT` | 3 | Таймаут TCP-соединения (с) |
 | `VALIDATION_HTTP_TIMEOUT` | 5 | Таймаут HTTP-запроса (с) |
-| `XRAY_BATCH_MODE` | single | Режим тестирования: single или batch |
-| `XRAY_BATCH_SIZE` | 200 | Конфигов на один Xray в batch-режиме (50-2000) |
+| `XRAY_BATCH_SIZE` | 500 | Конфигов на один Xray в batch-режиме (50-2000) |
 | `XRAY_BATCH_PROCESSES` | 1 | Параллельных Xray процессов в batch-режиме |
-| `XRAY_BATCH_PING_CONCURRENCY` | 200 | Асинхронных ping-запросов внутри chunk (10-1000) |
-| `XRAY_BATCH_STARTUP_DELAY_MS` | 1000 | Задержка перед пингом после старта Xray (мс) |
+| `XRAY_BATCH_PING_CONCURRENCY` | 500 | Асинхронных ping-запросов внутри chunk (10-1000) |
+| `XRAY_BATCH_STARTUP_DELAY_MS` | 200 | Задержка перед пингом после старта Xray (мс) |
 | `XRAY_BATCH_PORT_RANGE_SIZE` | 2000 | Диапазон портов на chunk в batch-режиме |

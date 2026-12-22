@@ -6,15 +6,10 @@ tested config has to carry. What a URL becomes when it is parsed lives in
 out of this file when the two together passed the module-size ceiling.
 """
 
-import asyncio
-import contextlib
 import glob
 import os
 import signal
 import tempfile
-import time
-from unittest.mock import MagicMock
-from unittest.mock import patch as mock_patch
 
 import pytest
 
@@ -64,123 +59,6 @@ class TestSignalHandlerDoesNotOverwriteMain:
             assert should_register, "should be allowed to register when default"
         finally:
             signal.signal(signal.SIGINT, original)
-
-
-class TestXrayStartupTimeout:
-    """Stage 1 (start_xray_instance) must be bounded by XRAY_STARTUP_TIMEOUT."""
-
-    def _make_tester(self, xray_path: str):
-        from utils.xray_tester import XrayTester
-
-        return XrayTester(xray_path=xray_path)
-
-    def _fake_xray_path(self) -> str:
-        with tempfile.NamedTemporaryFile(suffix="", delete=False) as f:
-            f.write(b"fake")
-            return f.name
-
-    def test_stuck_xray_startup_returns_failure_not_hang(self):
-        from config.settings import XRAY_STARTUP_TIMEOUT
-
-        fake_path = self._fake_xray_path()
-        tester = self._make_tester(fake_path)
-
-        def slow_start_xray(config, socks_port, verbose=False):
-            # sleep long enough that wait_for *must* time out before mock returns
-            time.sleep(XRAY_STARTUP_TIMEOUT * 6)
-            return (True, MagicMock(), "")
-
-        def fake_config(url, socks_port):
-            return {"outbounds": [{"protocol": "vless", "tag": "proxy"}]}
-
-        tester._get_next_port = lambda: 12345
-
-        try:
-            with (
-                mock_patch.object(tester, "start_xray_instance", side_effect=slow_start_xray),
-                mock_patch.object(tester, "create_single_outbound_config", side_effect=fake_config),
-            ):
-                t0 = time.time()
-                result = asyncio.run(
-                    tester._batch_runner._test_single_config_pipelined_async(
-                        "vless://fake@server.com:443", timeout=5.0, verbose=False
-                    )
-                )
-                elapsed = time.time() - t0
-
-            assert result[1] is False, f"expected failure, got {result}"
-            assert result[2] == 0.0
-            # wait_for fires at XRAY_STARTUP_TIMEOUT (3s). The executor
-            # thread keeps sleeping after cancellation — asyncio.run() in
-            # 3.12+ calls shutdown_default_executor which waits for it.
-            # Total: ~XRAY_STARTUP_TIMEOUT + sleep = 3 + 18 = ~21s worst case.
-            # Allow 25s headroom for CI under load.
-            assert elapsed < 25.0, f"expected <25.0s, took {elapsed:.1f}s"
-        finally:
-            with contextlib.suppress(OSError):
-                os.unlink(fake_path)
-
-    def test_fast_xray_startup_succeeds(self):
-        fake_path = self._fake_xray_path()
-        tester = self._make_tester(fake_path)
-        tester._get_next_port = lambda: 12346
-
-        fast_process = MagicMock()
-
-        def fast_start_xray(config, socks_port, verbose=False):
-            return (True, fast_process, "")
-
-        async def fake_http_ping(socks_port, timeout, verbose=False):
-            return (True, 0.123)
-
-        tester._batch_runner._http_ping_through_proxy_async = fake_http_ping
-        tester.stop_xray_process = lambda proc: None
-
-        def fake_config(url, socks_port):
-            return {"outbounds": [{"protocol": "vless", "tag": "proxy"}]}
-
-        try:
-            with (
-                mock_patch.object(tester, "start_xray_instance", side_effect=fast_start_xray),
-                mock_patch.object(tester, "create_single_outbound_config", side_effect=fake_config),
-            ):
-                result = asyncio.run(
-                    tester._batch_runner._test_single_config_pipelined_async(
-                        "vless://fake@server.com:443", timeout=5.0, verbose=False
-                    )
-                )
-            assert result[1] is True
-            assert result[2] == 0.123
-        finally:
-            with contextlib.suppress(OSError):
-                os.unlink(fake_path)
-
-    def test_xray_startup_returns_failure_with_error(self):
-        fake_path = self._fake_xray_path()
-        tester = self._make_tester(fake_path)
-        tester._get_next_port = lambda: 12347
-
-        def failing_start_xray(config, socks_port, verbose=False):
-            return (False, None, "config_rejected")
-
-        def fake_config(url, socks_port):
-            return {"outbounds": [{"protocol": "vless", "tag": "proxy"}]}
-
-        try:
-            with (
-                mock_patch.object(tester, "start_xray_instance", side_effect=failing_start_xray),
-                mock_patch.object(tester, "create_single_outbound_config", side_effect=fake_config),
-            ):
-                result = asyncio.run(
-                    tester._batch_runner._test_single_config_pipelined_async(
-                        "vless://fake@server.com:443", timeout=5.0, verbose=False
-                    )
-                )
-            assert result[1] is False
-            assert result[2] == 0.0
-        finally:
-            with contextlib.suppress(OSError):
-                os.unlink(fake_path)
 
 
 class TestTlsFragmentStage:

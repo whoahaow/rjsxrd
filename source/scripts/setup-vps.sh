@@ -581,11 +581,12 @@ fi
 
     cat >> "$ENV_FILE" << 'EOF'
 
-# === VPS Memory Tuning (1GB VPS) ===
-# SystemSpecs auto-detects RAM and caps xray concurrency.
-# On 1GB with 2GB swap, safe_xray_workers() gives ~34 workers.
-# Hard-cap lower if you see OOM kills:
-#ASYNC_CONCURRENCY_LINUX=30
+# === VPS Batch Tuning (1GB VPS) ===
+# One shared xray per chunk; 500 configs / 500 async pings / 200ms readiness.
+# Raise startup delay if the VPS refuses connections while xray is still binding:
+#XRAY_BATCH_SIZE=500
+#XRAY_BATCH_PING_CONCURRENCY=500
+#XRAY_BATCH_STARTUP_DELAY_MS=200
 
 # === URL fetching ===
 # curl_cffi fetch workers and request timeout

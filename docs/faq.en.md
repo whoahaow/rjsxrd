@@ -38,7 +38,7 @@ Place them in `source/config/tg_proxies.txt`. Supported formats: `https://t.me/p
 ## Generator modes
 
 **What is the difference between --skip-xray, --tcp-ping and a regular run?**  
-- **Regular:** Xray-core launches a process for each config and makes an HTTP request. Maximum accuracy, but the slowest (60-120 s).
+- **Regular:** Xray-core runs shared-Xray batch verification: one Xray process serves up to 500 configs through SOCKS inbounds and makes HTTP requests. Accurate and RAM-efficient (60-120 s).
 - **--tcp-ping:** TCP connection to host:port. Fast (~5 s), only checks whether the port is open. Does not require Xray.
 - **--skip-xray:** No verification at all. The fastest, but the configs may be non-working.
 

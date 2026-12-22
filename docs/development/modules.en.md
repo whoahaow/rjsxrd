@@ -244,11 +244,10 @@ Creates a config for a proxy chain. Reverses the hop order, validates the transp
 
 Moved out of `xray_tester.py`. Orchestrates concurrent config testing:
 
-- `test_batch()` — async batch (async wrapper with sync fallback)
-- `test_single_config()` — single config with retry and parsing
-- `_run_single_config_test()` — extracted test loop with progress tracking (extracted from an inner closure)
-- `_test_batch_single()` — sync fallback via ThreadPoolExecutor
+- `test_batch()` — always runs shared-Xray chunks (one Xray per N configs)
+- `test_single_config()` — single config with retry and parsing; used by poison-config fallback isolation
 - `_test_batch_shared_xray()` — chunks by `XRAY_BATCH_SIZE`, sequential when `XRAY_BATCH_PROCESSES=1`, otherwise a pool; returns `working + failed`
+- `_test_batch_concurrent()` — delegates port pings to `xray_batch_ops.ping_ports()`
 - `_process_single_chunk()` — one shared Xray per chunk, first/last inbound readiness, async ping via `xray_batch_ops.ping_ports()`
 - `_recover_failed_start()` — bisects a failed chunk: `xray run -test` isolates poison URLs and small slices fall back to single-config isolation
 
@@ -280,7 +279,9 @@ for the same reason instead of reporting a parse failure.
 
 Refused are the configs that parse and then fail when xray loads the JSON: a dead
 UUID, a garbage `encryption=` value, a VLESS `flow=` outside the three xray
-switches on, a non-empty `flow=` on trojan, hysteria v1, Hysteria2 with
+switches on, a non-empty `flow=` on trojan, trojan with explicit `security=none`
+(xray v26.12.22: `trojan without TLS is prohibited unless the server address is a
+private IP or domain`), hysteria v1, Hysteria2 with
 `insecure=1` and no `pinSHA256` or with a pin that is not 32 bytes of hex, a
 `type=` the transport builder cannot resolve (the deleted `h2`, `h3`, `http`,
 `quic` and every unregistered name — but not `splithttp` or `mkcp`, which are
@@ -330,7 +331,6 @@ Moved out of `config_processor.py`. Contains:
 `SystemSpecs.detect()` — a one-time detection at startup: total RAM, CPU cores, WSL, container cgroup limits.
 
 **Methods:**
-- `safe_xray_workers()` — RAM-based: `(total - 200) / 24`, capped at `cpu * 40`.
 - `safe_url_workers()` — I/O-bound, generous: up to 20.
 - `safe_fetch_workers()` — CPU-bound (TLS handshake), auto-detect. Low-CPU: `cpu * 4 + 4`, min 10. 4+ cores: `cpu * 10 + 10`, clamped [20, 50].
 - `safe_tcp_workers()` — very light: up to 150.

@@ -394,14 +394,6 @@ DAILY_DATE_PATTERNS = [
     "https://a.nodeshare.xyz/uploads/{YYYY}/{M}/{YYYYMMDD}.txt",
 ]
 
-# Async testing concurrency settings
-# Windows has higher process overhead, so lower concurrency prevents system freeze
-# Linux/WSL can handle higher concurrency but each xray process takes ~30-80MB RAM.
-# 150 concurrent × 50MB ≈ 7.5GB peak. Use env vars to override:
-#   ASYNC_CONCURRENCY_LINUX=100   YAML_HTTP_TIMEOUT=8   python3 main.py
-ASYNC_CONCURRENCY_WIN32 = _validate_int_env("ASYNC_CONCURRENCY_WIN32", 50, 10, 500)
-ASYNC_CONCURRENCY_LINUX = _validate_int_env("ASYNC_CONCURRENCY_LINUX", 300, 50, 1000)
-
 # === Output generation flags ===
 # Control which folders are created and uploaded.
 # Set True to enable, False to skip.
@@ -455,48 +447,26 @@ XRAY_STARTUP_TIMEOUT = XRAY_LIFECYCLE["startup_timeout"]
 XRAY_PROCESS_KILL_TIMEOUT = XRAY_LIFECYCLE["kill_timeout"]
 XRAY_PROCESS_FORCE_KILL_TIMEOUT = XRAY_LIFECYCLE["force_kill_timeout"]
 
-# Memory-per-xray estimate for auto-limiting (MB per process)
-# xray-core takes ~15-30MB idle, spikes to ~50MB during TLS handshake
-_ESTIMATED_MEM_PER_XRAY_MB = 50
-
-# === Batch mode testing (shared xray, N inbounds per process) ===
-# XRAY_BATCH_MODE controls how configs are tested:
-#   "single" — one xray process per config (current default, max isolation)
-#   "batch"  — one xray process handles N configs via N SOCKS inbounds
-#             (v2rayN-style, far less RAM at high concurrency)
-XRAY_BATCH_MODE = os.environ.get("XRAY_BATCH_MODE", "single")
-if XRAY_BATCH_MODE not in ("single", "batch"):
-    log(f"Warning: XRAY_BATCH_MODE='{XRAY_BATCH_MODE}' invalid, falling back to 'single'")
-    XRAY_BATCH_MODE = "single"
-
+# === Batch verification (shared xray, N inbounds per process) ===
 # Max configs per shared xray instance (inbounds per config).
-# 200 keeps a 1 GB VPS responsive; desktop runs can raise it (v2rayN uses 1000
-# for curated subscriptions). Failed chunks are bisected, not dropped.
-XRAY_BATCH_SIZE = _validate_int_env("XRAY_BATCH_SIZE", 200, 50, 2000)
+# 500 matches verified live-VPS tuning; failed chunks are bisected, not dropped.
+XRAY_BATCH_SIZE = _validate_int_env("XRAY_BATCH_SIZE", 500, 50, 2000)
 
-# Concurrent HTTP pings inside one shared-xray chunk. Sized for lightweight
-# async HTTP requests rather than 50 MB xray processes.
-XRAY_BATCH_PING_CONCURRENCY = _validate_int_env("XRAY_BATCH_PING_CONCURRENCY", 200, 10, 1000)
+# Concurrent HTTP pings inside one shared-xray chunk.
+XRAY_BATCH_PING_CONCURRENCY = _validate_int_env("XRAY_BATCH_PING_CONCURRENCY", 500, 10, 1000)
 
 # Max concurrent xray processes in batch mode. Set to 1 to match v2rayN
 # exactly — one xray at a time, sequential batches. No port races.
 XRAY_BATCH_PROCESSES = 1
 
 # Delay (milliseconds) after starting xray before sending pings.
-# v2rayN uses 1000ms — this is the documented safe value for xray to
-# parse config, load geo files, and bind all inbounds. Lower values
-# risk "connection refused" on loaded systems.
-XRAY_BATCH_STARTUP_DELAY_MS = _validate_int_env("XRAY_BATCH_STARTUP_DELAY_MS", 1000, 50, 5000)
+# Verified live-VPS tuning uses 200ms; raise on loaded systems if connections
+# are refused while xray is still binding inbounds.
+XRAY_BATCH_STARTUP_DELAY_MS = _validate_int_env("XRAY_BATCH_STARTUP_DELAY_MS", 200, 50, 5000)
 
 # Port range size per batch chunk. Must be >= XRAY_BATCH_SIZE * 2 to allow
-# for port probing headroom. With batch_size=500, range=1000 gives 2x headroom.
+# for port probing headroom.
 XRAY_BATCH_PORT_RANGE_SIZE = _validate_int_env("XRAY_BATCH_PORT_RANGE_SIZE", 2000, 100, 5000)
-
-# Module-level batch mode override (set by main.py after CLI parsing).
-# None = use XRAY_BATCH_MODE as-is. "single" or "batch" = force this mode.
-# This must be mutable (not a module constant) because main.py needs to
-# override it after settings.py has already been imported.
-BATCH_MODE_OVERRIDE: str | None = None
 
 # === Validation concurrency ===
 V2RAYN_MAX_CONCURRENCY = 1000  # Reference: v2rayN SpeedTestPageSize

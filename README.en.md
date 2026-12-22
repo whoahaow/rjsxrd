@@ -435,7 +435,7 @@ source/               - generator source code
  │   ├─ purge_stale_urls.py - cleaning by git timestamp
  │   ├─ setup-vps.sh   - VPS deployment script
  │   └─ test_telegram_proxies.py - testing Telegram proxies
- ├─ tests/            - unit tests (1572 tests, 46 files)
+ ├─ tests/            - unit tests (1565 tests, 46 files)
  │   ├─ __init__.py
  │   ├─ conftest.py   - pytest fixtures and configuration
  │   ├─ test_bypass_builder_remainder.py - trailing <300 remainder flush to bypass-{N}.txt and ping sort in bypass-all.txt
@@ -552,7 +552,7 @@ cd source && ../.venv/Scripts/python.exe main.py   # configs will appear in ../g
 
 #### Running the tests
 
-The project includes a set of unit tests to verify the correctness of the main modules (1572 tests, 46 files; measured with `pytest -q`):
+The project includes a set of unit tests to verify the correctness of the main modules (1565 tests, 46 files; measured with `pytest -q`):
 
 ```bash
 # test toolchain — from the repository root
@@ -590,11 +590,11 @@ python main.py --skip-xray
 python main.py --tcp-ping
 ```
 
-**Batch mode (shared Xray, RAM savings for thousands of configs):**
+**Batch verification (shared Xray, RAM savings for thousands of configs):**
 ```bash
-python main.py --batch-mode              # via CLI flag
-XRAY_BATCH_MODE=batch python main.py     # via environment variable
+XRAY_BATCH_SIZE=500 XRAY_BATCH_PING_CONCURRENCY=500 python main.py
 ```
+Batch verification is always on; environment variables tune the chunk size, async ping concurrency, and startup delay (`XRAY_BATCH_STARTUP_DELAY_MS=200`).
 
 **Use a single proxy:**
 ```bash

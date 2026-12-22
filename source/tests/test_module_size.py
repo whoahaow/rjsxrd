@@ -102,7 +102,6 @@ CEILING = 800
 BUDGETS: dict[str, int] = {
     "source/tests/test_config_processor.py": 2038,
     "source/utils/xray_tester.py": 1055,
-    "source/utils/xray_batch.py": 952,
     "source/tests/test_fetcher_unit.py": 912,
     "source/processors/config_processor.py": 884,
     "source/tests/test_pipeline_e2e.py": 827,

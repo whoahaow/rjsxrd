@@ -112,7 +112,7 @@ rjsxrd/
 │   │   ├── url_payload.py          # One rule for where a base64 payload stops: the remark and query tail
 │   │   ├── xray_batch.py           # BatchRunner for concurrent Xray testing
 │   │   ├── xray_batch_ops.py       # Async batch ping engine and poison isolation
-│   │   ├── xray_compat.py          # Configs xray cannot load, refused before verification (rules read at v26.3.27)
+│   │   ├── xray_compat.py          # Configs xray cannot load, refused before verification (rules read at v26.12.22)
 │   │   ├── xray_helpers.py         # Pure helper functions for Xray testing
 │   │   ├── xray_stream_settings.py   # streamSettings section builders shared by the parsers and the verifier
 │   │   ├── ip_verifier.py         # IP verify + proxy setup (single+chain), merged from ip_checker
@@ -287,7 +287,6 @@ rjsxrd/
 
 #### `utils/system_specs.py` - System Auto-Detection
 - `SystemSpecs.detect()` - Detect total RAM, CPU cores, WSL, container cgroup limits
-- `safe_xray_workers()` - Concurrency cap based on available RAM (24MB per process, 200MB headroom)
 - `safe_url_workers()` / `safe_tcp_workers()` / `safe_http_workers()` - Per-workload concurrency
 - Cached instance via `get_specs()` — import-safe lazy initialization
 
@@ -548,30 +547,17 @@ python main.py --proxy-chain="vless://hop1,vless://hop2,vless://hop3"
 ### Parallel Processing
 - **ThreadPoolExecutor** for downloads (50 workers default, env MAX_WORKERS to tune)
 - **Parallel file writes** via ThreadPoolExecutor (8 workers)
-- **Concurrent Xray testing** (Linux: 300, Windows: 50 — each xray ~50MB RAM, swap+earlyoom safety net)
-- **Platform-aware concurrency** (higher on Linux due to lower process overhead)
+- **Shared-Xray batch verification** — one xray process serves up to `XRAY_BATCH_SIZE` configs through N SOCKS inbounds; chunks run sequentially when `XRAY_BATCH_PROCESSES=1`
 
 ### Batch Mode (Shared Xray)
-Batch mode drastically reduces RAM when testing 1000+ configs. Instead of spawning one xray per config (each 50MB), it spawns one xray per N configs with N SOCKS inbounds — **v2rayN-style**.
-
-**Chunks run sequentially when `XRAY_BATCH_PROCESSES=1` (default); a larger value runs them in a ThreadPoolExecutor.**
-
-| Metric | Single mode (per config) | Batch mode (shared chunks) |
-|--------|------------------------|------------------------------|
-| Xray instances for 1000 configs | 1000 (at concurrency cap) | 5 at `XRAY_BATCH_SIZE=200` (sequential) |
-| RAM at peak | 50MB × concurrency cap = 15GB at 300 | 50MB × processes = 50MB at 1 |
-| Config file writes | 1000 | 5 (chunk count) |
-| Ports used | 1000 | N inbounds per chunk, allocated from one busy-port snapshot |
+Verification always runs through shared-Xray chunks. One xray process carries up to `XRAY_BATCH_SIZE` configs via N SOCKS inbounds — **v2rayN-style** — so 1000 configs mean 2 processes at the default of 500 instead of 1000 one-per-config processes. Ports in each chunk are allocated from one busy-port snapshot, and a failed start is isolated rather than discarding the chunk.
 
 **Settings** (all env-overridable, see `source/config/settings.py`):
-- `XRAY_BATCH_MODE` — `"single"` (default) or `"batch"`. Controls which test path is used.
-- `XRAY_BATCH_SIZE` — max configs per shared xray (default 200, range 50-2000). 200 keeps a 1 GB VPS responsive; desktop runs can raise it.
+- `XRAY_BATCH_SIZE` — max configs per shared xray (default 500, range 50-2000).
 - `XRAY_BATCH_PROCESSES` — concurrent xray processes (default 1, must be 1 for stable operation).
-- `XRAY_BATCH_PING_CONCURRENCY` — async HTTP pings inside one chunk (default 200, range 10-1000).
-- `XRAY_BATCH_STARTUP_DELAY_MS` — delay after xray start before pinging (default 1000ms, range 50-5000).
+- `XRAY_BATCH_PING_CONCURRENCY` — async HTTP pings inside one chunk (default 500, range 10-1000).
+- `XRAY_BATCH_STARTUP_DELAY_MS` — delay after xray start before pinging (default 200ms, range 50-5000).
 - `XRAY_BATCH_PORT_RANGE_SIZE` — port range per chunk (default 2000, range 100-5000). Must be ≥ XRAY_BATCH_SIZE × 2.
-
-**CLI override**: `--batch-mode` / `--single-mode` forces the mode for one run without changing the env var or settings file.
 
 **Architecture (shared chunks):**
 1. Configs are chunked by `XRAY_BATCH_SIZE`
@@ -619,8 +605,6 @@ Options:
   --proxy=<url>              Single proxy URL to use (vless://, socks5://, etc.)
   --proxy-chain=<urls>       Comma-separated proxy chain (proxy1,proxy2) for chained routing
   --verbose                  Enable verbose logging (skipped config details, etc.)
-  --batch-mode               Force batch mode: one xray per N configs (shared xray, less RAM). Overrides XRAY_BATCH_MODE env/setting.
-  --single-mode              Force single mode: one xray per config (more isolation). Overrides XRAY_BATCH_MODE env/setting.
 
 Feature flag overrides (override config/settings.py values for this run):
   --enable-default-files     Override ENABLE_DEFAULT_FILES=True
@@ -656,7 +640,7 @@ pytest -n auto                      # Parallel execution
 **Fixtures** (`source/tests/conftest.py`): sample VLESS/VMess/Trojan/SS configs, MTProto/SOCKS5 proxies, temp files, mock logger.
 
 ### Test Coverage
-Measured at `5165416c`: **975 tests** across 37 test files (full suite in ~70s). `docs/development/testing.md` holds the authoritative per-module counts, and
+The full suite collects **1565 tests** across 46 test files (full run in ~60s). `docs/development/testing.md` holds the authoritative per-module counts, and
 `tests/test_docs_figures.py` fails the suite when they drift. The list below is a
 snapshot for orientation: its per-file numbers are not kept in step, so do not
 correct a count here without correcting the guard's file too.
@@ -666,7 +650,7 @@ correct a count here without correcting the guard's file too.
 - `test_extract_host_port.py` - 35 host/port tests, split out of the file-utils file: the scheme dispatch, the encoded vmess/ssr/`ss://` addresses, bracketed IPv6
 - `test_fetch_guard_scope.py` - 70 destination-guard tests (refused ranges, the allowlist, the warning-filter walk)
 - `test_fetch_posture.py` - 55 fetch-security tests (refusals, the token host set, the run conditions)
-- `test_xray_tester.py` - 14 tester lifecycle tests (signals, startup timeout, fragment stage, process I/O, syntax validation)
+- `test_xray_tester.py` - 11 tester lifecycle tests (signals, fragment stage, process I/O, syntax validation)
 - `test_protocol_parsers.py` - 45 URL-to-outbound tests, split out of the tester file
 - `test_stream_settings_builders.py` - 25 `streamSettings` tests, split out of the parsers file: xray's own key names, the transport aliases, the fingerprint fallback, the shared vmess builder
 - `test_vpn_config.py` - 35 VPNConfig typed dataclass tests
@@ -682,7 +666,7 @@ correct a count here without correcting the guard's file too.
 - `test_git_auto_cleaner.py` - 24 auto-commit cleaner tests
 - `test_health_check.py` - 27 health check tests (DNS fallback, disk, memory, the xray version report)
 - `test_github_handler.py` - 22 GitHub handler tests (adapter pattern)
-- `test_xray_batch.py` - 31 BatchRunner tests
+- `test_xray_batch.py` - 22 BatchRunner tests (shared-xray dispatch, poison bisection, chunk deadlines)
 - `test_telegram_proxy_scraper.py` - 21 Telegram proxy scraper tests
 - `test_proxy_monitor.py` - 19 proxy monitor tests
 - `test_pipeline_e2e.py` - 19 offline pipeline harness tests
@@ -815,8 +799,8 @@ Configs pass through these filters in order before reaching Xray:
 3. **Security filter** — `has_insecure_setting()` flags insecure configs for unsecure output files
 4. **Xray compatibility filter** 🔒 — `filter_xray_compatible()` in `utils/xray_compat.py`
    Every rule below was read from xray-core's `infra/conf/*.go` at `RULES_VERIFIED_AGAINST`
-   (`v26.3.27`); the health check logs when the binary a run actually uses is another release, since
-   the download follows `releases/latest` unless `XRAY_VERSION` pins it. It removes configs that would
+   (`v26.12.22`); the health check logs when the binary a run actually uses is another release, since
+   the installed binary is kept as-is by default and `XRAY_VERSION` pins a release. It removes configs that would
    **crash xray at startup** even though they parse successfully:
    - Hysteria v1 (`hysteria://`, `hy1://`) — xray's hysteria outbound rejects `version != 2`
    - Hysteria2 asking for verification off with nothing to check instead — xray removed
@@ -828,6 +812,7 @@ Configs pass through these filters in order before reaching Xray:
    - A `type=` xray's transport builder cannot resolve: `h2`, `h3`, `http`, `quic` return a removal error and any other unregistered spelling returns `unknown transport protocol`. `splithttp` is an accepted alias of `xhttp`, and `kcp`/`mkcp` still build, so all four are testable
    - An unknown stream `security=` on vless/trojan/vmess — only `tls`, `reality`, `none` load. Scoped to those schemes because `security=` on an `ss://` URL names the cipher. Parameter names are folded to lowercase by every reader (`query_parameters`), matching this rule's own case-insensitive matching, and `security`/`type`/`fp` values are folded where xray folds them
    - A non-empty `flow=` on a trojan URL — `trojan.go` returns a removed-feature error for any flow
+   - A trojan URL with explicit `security=none` — xray v26.12.22 rejects public trojan outbounds without TLS (`trojan without TLS is prohibited unless the server address is a private IP or domain`). Omitting `security` defaults to TLS in the parser, and `security=tls` / `security=reality` remain testable
    - A `flow=` on VLESS other than `xtls-rprx-vision` or its `-udp443` variant — `vless.go` switches on those and errors on the rest, which is why `xtls-rprx-direct*` and `xtls-rprx-splice*` are refused while `-udp443` is not
    - A Shadowsocks/SSR cipher outside `SS_XRAY_CIPHERS` — `cipherFromString` returns
      `CipherType_UNKNOWN` for anything it does not name, so `aes-256-cfb` (the ssserver
@@ -864,8 +849,9 @@ When adding a new protocol: add parser to protocol_parsers.py, register in xray_
 ### Adjust Concurrency & Timeouts
 Edit `source/config/settings.py` or use env vars:
 - `MAX_WORKERS` - Download concurrency (default: 50, env overridable)
-- `ASYNC_CONCURRENCY_WIN32` - Windows Xray concurrency (default: 50)
-- `ASYNC_CONCURRENCY_LINUX` - Linux Xray concurrency (default: 300)
+- `XRAY_BATCH_SIZE` - Configs per shared xray chunk (default: 500, range 50-2000)
+- `XRAY_BATCH_PING_CONCURRENCY` - Async HTTP pings per chunk (default: 500, range 10-1000)
+- `XRAY_BATCH_STARTUP_DELAY_MS` - Delay before pinging after xray starts (default: 200ms, range 50-5000)
 - `FETCH_TIMEOUT` - HTTP request timeout (default: 90s, env overridable; connect=10s, low-speed=5120 B/s over 15s)
 - `FETCH_MAX_ATTEMPTS` - Retry attempts per URL (default: 3, env overridable)
 - `ALLOW_TLS_DOWNGRADE` - Restores the historical ladder where attempt 2 skipped certificate verification and attempt 3 went over plaintext HTTP (default: off — every attempt is the same request over verified TLS)
@@ -878,10 +864,11 @@ Edit `source/config/settings.py` or use env vars:
 - `FRAGMENT_LENGTH` - Fragment packet length range (default: 100-200)
 - `FRAGMENT_INTERVAL` - Fragment pacing range; xray's field for it is `delay` (default: 10-20)
 - `XRAY_STARTUP_TIMEOUT` - Max seconds to wait for xray to bind port (default: 3)
-- Environment overrides: `ASYNC_CONCURRENCY_LINUX=100 FETCH_TIMEOUT=4 python3 main.py`
-- `XRAY_VERSION` — pins the xray-core release `download_xray.py` fetches. Unset, it follows
-  `releases/latest`, which means the release can move under the rules in `utils/xray_compat.py`;
-  those were read at `v26.3.27`, and the startup health check says in the log when the two differ.
+- Environment overrides: `FETCH_TIMEOUT=4 XRAY_BATCH_SIZE=500 python3 main.py`
+- `XRAY_VERSION` — pins the xray-core release `download_xray.py` fetches. An installed binary is
+  kept as-is by default (no auto-update); a missing binary installs the pinned version or
+  `releases/latest`. `utils/xray_compat.py` rules were read at `v26.12.22`, and the startup
+  health check logs when the binary differs.
 
 ### Change Update Frequency
 Edit `.github/workflows/frequent_update.yml`:
@@ -981,19 +968,19 @@ on:
 - **Create all.txt:** 5-10s (deduplication)
 - **SNI/CIDR filter:** 5-15s (parallel, up to 32 chunks)
 - **Per-source yield stats:** < 0.5s (batch filter_secure_configs)
-- **Xray verification:** 60-180s (concurrent, 300 workers)
+- **Xray verification:** 60-180s (shared-Xray batch, 500 configs per chunk)
 - **Protocol splitting:** 5-10s (parallel writes)
 - **URL Health Report:** < 0.1s (in-memory)
 - **Upload:** 20-40s (GitHub API, parallel)
 - **TOTAL:** 2-5 minutes
 
 ### Optimization Tips
-- Increase concurrency: `ASYNC_CONCURRENCY_LINUX=400` (watch RAM — 50MB per xray process)
+- Tune batch throughput with `XRAY_BATCH_SIZE` and `XRAY_BATCH_PING_CONCURRENCY` (watch RAM/CPU)
 - Reduce fetch timeouts: `FETCH_TIMEOUT=4 FETCH_MAX_ATTEMPTS=1`
 - Skip Xray for faster runs: `--skip-xray` or `--tcp-ping`
 - Use git mode in Actions: `--use-git` (faster than API)
 - Reduce daily repo lookback: edit `source/fetchers/daily_repo_fetcher.py` lookback_days
-- Reduce batch size if system freezes: lower concurrency
+- Reduce batch size if system freezes: lower `XRAY_BATCH_SIZE` or `XRAY_BATCH_PING_CONCURRENCY`
 
 ---
 
@@ -1019,29 +1006,17 @@ SS_WEAK_CIPHERS = {...}  # stream/legacy names, flagged insecure
 - Better SOCKS proxy support
 - Chrome impersonation (124)
 
-### Why single Xray process per config?
-- Maximum compatibility (no cross-config interference)
-- Accurate latency measurement
-- Easier debugging (isolated failures)
-- **Default mode** (`XRAY_BATCH_MODE=single`) — uses one xray per config
-
-### Why batch mode (shared Xray)?
+### Why shared-Xray batch verification?
 - **v2rayN-style** — one xray with N SOCKS inbounds handles N configs simultaneously
-- **~50x less RAM** at high concurrency: 2 xrays × 50MB vs 100 xrays × 50MB
-- **Switchable** via `XRAY_BATCH_MODE=batch` or `--batch-mode` CLI flag
-- See [Batch Mode](#batch-mode-shared-xray) section for full details
+- **~50x less RAM**: one xray process carries up to `XRAY_BATCH_SIZE` configs instead of spawning one per config
+- **Poison isolation** — a startup failure is bisected via `xray run -test` and small slices fall back to single-config isolation
+- Always active; there is no per-run mode switch. See [Batch Mode](#batch-mode-shared-xray) section for full details
 
 ### Why two-tier file system (raw + verified)?
 - Transparency (users see untested configs)
 - Faster initial generation (verification is slowest step)
 - Fallback if verification fails
 - Debugging aid
-
-### Why platform-aware concurrency?
-- Windows has higher process overhead
-- Linux can handle more concurrent processes
-- Prevents system freeze on Windows
-- Maximizes throughput on Linux
 
 ### Why dialerProxy for chains?
 - Single process (simpler than multi-process relay)

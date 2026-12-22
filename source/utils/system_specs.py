@@ -6,7 +6,6 @@ All values are computed once at module load and cached.
 
 Usage:
     specs = SystemSpecs.detect()
-    xray_workers = specs.safe_xray_workers()
     url_workers = specs.safe_url_workers()
     tcp_workers = specs.safe_tcp_workers()
 """
@@ -61,14 +60,6 @@ class SystemSpecs:
     # ------------------------------------------------------------------
     # Safe concurrency helpers
     # ------------------------------------------------------------------
-
-    def safe_xray_workers(self, mem_per_process_mb: float = 24) -> int:
-        """Maximum concurrent Xray processes that fit in RAM."""
-        headroom = 200 if not self.is_wsl else 350
-        available = self.total_ram_mb - headroom
-        ram_based = max(1, int(available / mem_per_process_mb))
-        cpu_based = max(1, self.cpu_count * 40)
-        return min(ram_based, cpu_based)
 
     def safe_url_workers(self) -> int:
         """URL fetching is I/O bound, so generous. Cap at sane limits."""

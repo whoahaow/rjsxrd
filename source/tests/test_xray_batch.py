@@ -1,6 +1,5 @@
-"""Tests for BatchRunner — shared-xray batch mode dispatch and orchestration."""
+"""Tests for BatchRunner — shared-xray batch orchestration."""
 
-import os
 import threading
 from unittest.mock import MagicMock
 from unittest.mock import patch as mock_patch
@@ -10,13 +9,11 @@ import pytest
 pytestmark = pytest.mark.unit
 
 
-class TestBatchModeSwitch:
-    """Test that test_batch() dispatches correctly based on XRAY_BATCH_MODE."""
+class TestBatchEntry:
+    """test_batch() always routes through the shared-xray path."""
 
     def _make_mock_tester(self):
         """Create a mock XrayTester with all methods BatchRunner calls."""
-        from unittest.mock import MagicMock
-
         tester = MagicMock()
         tester.xray_path = "/fake/xray"
         tester._running_processes = []
@@ -30,108 +27,23 @@ class TestBatchModeSwitch:
         tester._thread_local = threading.local()
         return tester
 
-    def test_batch_mode_dispatches_to_shared_xray(self):
-        """When XRAY_BATCH_MODE='batch', test_batch calls _test_batch_shared_xray."""
-        from config.settings import BATCH_MODE_OVERRIDE
+    def test_batch_always_dispatches_to_shared_xray(self):
+        """test_batch calls _test_batch_shared_xray with no mode switch."""
         from utils.xray_batch import BatchRunner
 
-        # Save original override
-        orig_override = BATCH_MODE_OVERRIDE
+        tester = self._make_mock_tester()
+        runner = BatchRunner(tester)
+        expected = [("vless://a", True, 50.0), ("vless://b", False, 0.0)]
+        with mock_patch.object(
+            runner, "_test_batch_shared_xray", return_value=expected
+        ) as mock_method:
+            result = runner.test_batch(["vless://a", "vless://b"])
 
-        try:
-            # Force batch mode via override
-            import config.settings as _settings
-
-            _settings.BATCH_MODE_OVERRIDE = "batch"
-
-            tester = self._make_mock_tester()
-            runner = BatchRunner(tester)
-
-            # Mock _test_batch_shared_xray to return known results
-            expected = [("vless://a", True, 50.0), ("vless://b", False, 0.0)]
-            with mock_patch.object(
-                runner, "_test_batch_shared_xray", return_value=expected
-            ) as mock_method:
-                result = runner.test_batch(["vless://a", "vless://b"])
-
-                assert mock_method.called, "_test_batch_shared_xray was not called"
-                assert result == expected
-
-        finally:
-            # Restore override
-            import config.settings as _settings
-
-            _settings.BATCH_MODE_OVERRIDE = orig_override
-
-    def test_single_mode_dispatches_to_async(self):
-        """When XRAY_BATCH_MODE='single', test_batch uses existing async path."""
-        from config.settings import BATCH_MODE_OVERRIDE
-        from utils.xray_batch import BatchRunner
-
-        orig_override = BATCH_MODE_OVERRIDE
-
-        try:
-            import config.settings as _settings
-
-            _settings.BATCH_MODE_OVERRIDE = "single"
-
-            tester = self._make_mock_tester()
-            runner = BatchRunner(tester)
-
-            # Mock _test_batch_async_wrapper to return known results
-            expected = [("vless://a", True, 50.0)]
-            with mock_patch.object(
-                runner, "_test_batch_async_wrapper", return_value=expected
-            ) as mock_method:
-                result = runner.test_batch(["vless://a"])
-
-                assert mock_method.called, "_test_batch_async_wrapper was not called"
-                assert result == expected
-
-        finally:
-            import config.settings as _settings
-
-            _settings.BATCH_MODE_OVERRIDE = orig_override
-
-    def test_override_takes_precedence_over_env(self):
-        """BATCH_MODE_OVERRIDE takes precedence over XRAY_BATCH_MODE env var."""
-        from config.settings import BATCH_MODE_OVERRIDE
-        from utils.xray_batch import BatchRunner
-
-        orig_override = BATCH_MODE_OVERRIDE
-
-        try:
-            import config.settings as _settings
-
-            # Set env to "single" but override to "batch"
-            os.environ["XRAY_BATCH_MODE"] = "single"
-            # Force-reload the module-level constant by patching
-            _settings.BATCH_MODE_OVERRIDE = "batch"
-
-            tester = self._make_mock_tester()
-            runner = BatchRunner(tester)
-
-            with (
-                mock_patch.object(runner, "_test_batch_shared_xray", return_value=[]) as mock_batch,
-                mock_patch.object(
-                    runner, "_test_batch_async_wrapper", return_value=[]
-                ) as mock_single,
-            ):
-                runner.test_batch(["vless://a"])
-
-                assert mock_batch.called, (
-                    "_test_batch_shared_xray should be called when override=batch"
-                )
-                assert not mock_single.called, "_test_batch_async_wrapper should NOT be called"
-
-        finally:
-            import config.settings as _settings
-
-            _settings.BATCH_MODE_OVERRIDE = orig_override
-            os.environ.pop("XRAY_BATCH_MODE", None)
+        assert mock_method.call_count == 1
+        assert result == expected
 
     def test_empty_urls_returns_empty(self):
-        """Empty URL list returns [] regardless of mode."""
+        """Empty URL list returns []."""
         from utils.xray_batch import BatchRunner
 
         tester = self._make_mock_tester()
@@ -575,12 +487,6 @@ class TestBatchPingEngine:
 class TestBatchSettings:
     """Test that batch mode settings validate correctly."""
 
-    def test_xray_batch_mode_valid_values(self):
-        """XRAY_BATCH_MODE accepts 'single' or 'batch'."""
-        from config.settings import XRAY_BATCH_MODE
-
-        assert XRAY_BATCH_MODE in ("single", "batch")
-
     def test_xray_batch_size_within_bounds(self):
         """XRAY_BATCH_SIZE is validated within [50, 2000]."""
         from config.settings import XRAY_BATCH_SIZE
@@ -610,182 +516,3 @@ class TestBatchSettings:
         from config.settings import XRAY_BATCH_PING_CONCURRENCY
 
         assert 10 <= XRAY_BATCH_PING_CONCURRENCY <= 1000
-
-    def test_batch_mode_override_default_none(self):
-        """BATCH_MODE_OVERRIDE defaults to None."""
-        from config.settings import BATCH_MODE_OVERRIDE
-
-        assert BATCH_MODE_OVERRIDE is None
-
-    def test_batch_mode_override_takes_string(self):
-        """BATCH_MODE_OVERRIDE accepts string values."""
-        from config.settings import BATCH_MODE_OVERRIDE
-
-        saved = BATCH_MODE_OVERRIDE
-        try:
-            import config.settings as _settings
-
-            _settings.BATCH_MODE_OVERRIDE = "batch"
-            from config.settings import BATCH_MODE_OVERRIDE as OVERRIDE
-
-            assert OVERRIDE == "batch"
-        finally:
-            import config.settings as _settings
-
-            _settings.BATCH_MODE_OVERRIDE = saved
-
-    def test_invalid_mode_env_falls_back_to_single(self, monkeypatch):
-        """Setting an invalid env var causes fallback to 'single'."""
-        # Simulate what happens at import: env var with invalid value
-        monkeypatch.setenv("XRAY_BATCH_MODE", "invalid_mode_value")
-
-        # Re-import the module to trigger the import-time validation
-        # We need to reload the module
-        import importlib
-
-        import config.settings
-
-        importlib.reload(config.settings)
-
-        from config.settings import XRAY_BATCH_MODE
-
-        assert XRAY_BATCH_MODE == "single"
-
-
-class TestBatchSingleSyncPath:
-    """The sync fallback path must attribute each working result to its own url.
-
-    `_test_batch_single` builds `futures` as a future -> url mapping, so the url
-    belonging to a completed future is `futures[future]`. Reading a bare `url`
-    there is an unbound local: it raises on the first working config, and once
-    any future has timed out the same name holds that other future's url, so
-    the working entry is silently misattributed.
-    """
-
-    def _make_runner(self):
-        from utils.xray_batch import BatchRunner
-
-        tester = MagicMock()
-        return BatchRunner(tester)
-
-    def test_working_entry_carries_its_own_url(self):
-        """Every working entry pairs a latency with the url that produced it."""
-        import utils.xray_batch as xb
-
-        runner = self._make_runner()
-        urls = ["vless://one@host.com", "vless://two@host.com", "vless://three@host.com"]
-        latency = {url: 10.0 * (i + 1) for i, url in enumerate(urls)}
-
-        def fake_run(url, timeout, eta_tracker, completed, failed_count, pbar, total_urls):
-            return (url, True, latency[url])
-
-        reported = []
-
-        with (
-            mock_patch.object(runner, "_run_single_config_test", side_effect=fake_run),
-            mock_patch.object(xb, "MAX_CONFIGS_PER_FILE", 1),
-            mock_patch.object(xb, "_tqdm_sync", MagicMock()),
-        ):
-            working = runner._test_batch_single(
-                urls,
-                concurrency=3,
-                timeout=1.0,
-                verbose=False,
-                progress_callback=lambda batch, count: reported.append(list(batch)),
-            )
-
-        assert sorted(url for url, _, _ in working) == sorted(urls)
-        # The progressive-upload callback must see each config with its own url.
-        # Each call reports the cumulative working list, so compare as a set.
-        assert {u for batch in reported for u in batch} == set(urls)
-
-    def test_timeout_does_not_misattribute_the_next_working_config(self):
-        """A timed-out future must not lend its url to the next success."""
-        import concurrent.futures
-
-        import utils.xray_batch as xb
-
-        runner = self._make_runner()
-        timed_out_url = "vless://boom@host.com"
-        working_url = "vless://good@host.com"
-
-        def fake_run(url, timeout, eta_tracker, completed, failed_count, pbar, total_urls):
-            if url == timed_out_url:
-                raise concurrent.futures.TimeoutError()
-            return (url, True, 25.0)
-
-        reported = []
-
-        with (
-            mock_patch.object(runner, "_run_single_config_test", side_effect=fake_run),
-            mock_patch.object(xb, "MAX_CONFIGS_PER_FILE", 1),
-            mock_patch.object(xb, "_tqdm_sync", MagicMock()),
-        ):
-            working = runner._test_batch_single(
-                [timed_out_url, working_url],
-                concurrency=1,
-                timeout=1.0,
-                verbose=False,
-                progress_callback=lambda batch, count: reported.append(list(batch)),
-            )
-
-        assert [url for url, _, _ in working] == [working_url]
-        reported_urls = [u for batch in reported for u in batch]
-        assert reported_urls == [working_url]
-        assert timed_out_url not in reported_urls
-
-
-class _Fatal(BaseException):
-    """A BaseException that is not an Exception.
-
-    `asyncio.gather(..., return_exceptions=True)` types its results as
-    `T | BaseException`, and `asyncio.CancelledError` has been BaseException —
-    not Exception — since 3.8. Narrowing those results against `Exception`
-    leaves the non-Exception ones in the list untouched.
-    """
-
-
-class TestBatchAsyncGatherResults:
-    """Every element of the returned list must be a (url, ok, latency) tuple.
-
-    A raw exception slipping through is not cosmetic: each consumer unpacks the
-    list as 3-tuples and would raise `cannot unpack non-sequence` on it.
-    """
-
-    def _make_runner(self):
-        from utils.xray_batch import BatchRunner
-
-        tester = MagicMock()
-        tester.xray_path = "/fake/xray"
-        tester._error_stats = {}
-        tester._error_samples = {}
-        tester._error_stats_lock = threading.Lock()
-        return BatchRunner(tester)
-
-    def test_non_exception_result_becomes_a_failure_entry(self):
-        import asyncio
-
-        import utils.xray_batch as xb
-
-        runner = self._make_runner()
-        fatal_url = "vless://fatal@host.com"
-        good_url = "vless://good@host.com"
-
-        async def fake_single(url, timeout, verbose=False, cleanup_futures=None):
-            if url == fatal_url:
-                raise _Fatal("boom")
-            return (url, True, 12.0)
-
-        with (
-            mock_patch.object(
-                runner, "_test_single_config_pipelined_async", side_effect=fake_single
-            ),
-            mock_patch.object(xb, "get_async_pbar", return_value=None),
-        ):
-            results = asyncio.run(runner._test_batch_async([good_url, fatal_url], 1, 1.0, False))
-
-        assert all(isinstance(item, tuple) and len(item) == 3 for item in results), (
-            f"a non-result leaked into the batch output: {results}"
-        )
-        assert (good_url, True, 12.0) in results
-        assert (fatal_url, False, 0.0) in results

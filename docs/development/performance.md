@@ -9,13 +9,12 @@
 | Загрузка URL | ThreadPoolExecutor | **50** (настраивается) |
 | Запись файлов | ThreadPoolExecutor | 8 |
 | Фильтрация конфигов | ProcessPoolExecutor | 8* |
-| Xray-тестирование (Linux) | Async + curl_cffi | **300** (ранее 150, увеличено после фикса ETA, ~50MB RAM на процесс) |
-| Xray-тестирование (Windows) | ThreadPoolExecutor | **50** |
+| Xray-верификация | Shared Xray + async curl_cffi | **500** ping-запросов на chunk (`XRAY_BATCH_PING_CONCURRENCY`, 10-1000) |
 | TCP-пинг | asyncio | до 300 (`VALIDATION_TCP_CONCURRENCY`) |
 
 \* Количество CPU.
 
-**Платформенная оптимизация:** Windows имеет более высокие накладные расходы на процессы, поэтому конкурентность ниже. Linux/WSL может обрабатывать больше параллельных операций.
+**Chunk'и** идут последовательно по умолчанию (`XRAY_BATCH_PROCESSES=1`); один Xray обслуживает до `XRAY_BATCH_SIZE=500` конфигов.
 
 ### ExecutorCache — кэширование пулов потоков
 
@@ -45,8 +44,6 @@
 Переменные окружения для тюнинга:
 
 ```bash
-ASYNC_CONCURRENCY_WIN32=100   # Windows (по умолчанию 50)
-ASYNC_CONCURRENCY_LINUX=300   # Linux (по умолчанию 300)
 VALIDATION_TCP_CONCURRENCY=200
 FETCH_TIMEOUT=4               # Таймаут HTTP запроса (по умолчанию 90)
 FETCH_MAX_ATTEMPTS=1          # Попыток загрузки URL (по умолчанию 3)
@@ -90,45 +87,25 @@ MAX_WORKERS=80                # Параллельных загрузок URL (�
 
 Порты выделяются из диапазона 20000-21999 после одного снимка занятых TCP-портов (`psutil`) с monotonic-выбором ниже платформенного лимита; при недоступности снимка используется bind-probe fallback. `XRAY_PORT_MAX_ATTEMPTS=10` задаёт запас сканирования.
 
-### Batch-режим (Shared Xray)
+### Batch-верификация (Shared Xray)
 
-**Проблема:** при тестировании 1000+ конфигов в single-режиме каждый конфиг запускает отдельный процесс Xray (~50MB RAM). При конкурентности 300 это 15 GB пикового потребления.
-
-**Решение:** v2rayN-стиль — один процесс Xray на N конфигов через N SOCKS-входов. **Не включён по умолчанию** — по умолчанию `XRAY_BATCH_MODE=single` (один Xray на конфиг). Включается через `XRAY_BATCH_MODE=batch` или `--batch-mode`.
-
-```bash
-# Включение batch-режима
-XRAY_BATCH_MODE=batch python main.py --dry-run --tcp-ping
-# Или через CLI-флаг
-python main.py --dry-run --tcp-ping --batch-mode
-```
+Верификация всегда идёт через shared-Xray chunk'и: один процесс Xray обслуживает до `XRAY_BATCH_SIZE` конфигов через N SOCKS-входов (v2rayN-стиль), поэтому 1000 конфигов — это 2 процесса при значении по умолчанию 500, а не 1000 отдельных запусков. При последовательных chunk'ах на пике держится один процесс (~50MB).
 
 **Как это работает:**
-- Конфиги режутся на chunk'и по `XRAY_BATCH_SIZE` (по умолчанию 200 — безопасно для VPS с 1 GB RAM; диапазон 50-2000)
-- При `XRAY_BATCH_PROCESSES=1` chunk'и идут последовательно (как в v2rayN); большее значение включает пул процессов
+- Конфиги режутся на chunk'и по `XRAY_BATCH_SIZE` (по умолчанию 500; диапазон 50-2000)
+- При `XRAY_BATCH_PROCESSES=1` chunk'и идут последовательно; большее значение включает пул процессов
 - В каждом chunk один Xray с N входами; готовность ждёт первый и последний inbound-порт
-- Пинг идёт асинхронно через `curl_cffi` и `socks5h://` (DNS через proxy); параллельность внутри chunk — `XRAY_BATCH_PING_CONCURRENCY` (200 по умолчанию, 10-1000)
+- Пинг идёт асинхронно через `curl_cffi` и `socks5h://` (DNS через proxy); параллельность внутри chunk — `XRAY_BATCH_PING_CONCURRENCY` (500 по умолчанию, 10-1000)
 - Если старт Xray упал из-за плохого конфига, chunk не теряется: `xray run -test` ищет poison URL за O(log N), затем рекурсивная бисекция и одиночная изоляция малых срезов
 - stdout/stderr Xray пишутся в temp-файл вместо pipe, поэтому длинный вывод не блокирует процесс
-
-**Сравнение режимов:**
-
-| Характеристика | Single (1 Xray на конфиг) | Batch (shared Xray) |
-|----------------|---------------------------|---------------------|
-| Процессов Xray на 1000 конфигов | 1000 (до лимита конкурентности) | 5 при `XRAY_BATCH_SIZE=200` (1 при 1000) |
-| RAM на пике | ~50MB × лимит конкурентности (15GB при 300) | ~50MB × процессов (50MB при 1) |
-| Изоляция | Полная | Частичная: бисекция + одиночная изоляция poison |
-| Ожидание готовности | Порт процесса | Первый и последний inbound |
-| Прокси-пинг | `curl_cffi` / `socks5h://` | `curl_cffi` async / `socks5h://` |
 
 **Настройка (переменные окружения):**
 
 ```bash
-XRAY_BATCH_MODE=batch               # "single" (по умолч.) или "batch"
-XRAY_BATCH_SIZE=200                 # Конфигов на один Xray (50-2000)
+XRAY_BATCH_SIZE=500                 # Конфигов на один Xray (50-2000)
 XRAY_BATCH_PROCESSES=1              # Параллельных Xray процессов (обычно 1)
-XRAY_BATCH_PING_CONCURRENCY=200     # Async ping-запросов внутри chunk (10-1000)
-XRAY_BATCH_STARTUP_DELAY_MS=1000    # Задержка перед пингом (50-5000ms, по умолч. 1000)
+XRAY_BATCH_PING_CONCURRENCY=500     # Async ping-запросов внутри chunk (10-1000)
+XRAY_BATCH_STARTUP_DELAY_MS=200     # Задержка перед пингом (50-5000ms, по умолч. 200)
 XRAY_BATCH_PORT_RANGE_SIZE=2000     # Диапазон портов на chunk (100-5000)
 ```
 

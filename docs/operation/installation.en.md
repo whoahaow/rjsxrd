@@ -50,11 +50,10 @@ The full list of variables and their default values — in `source/config/settin
 | `FRAGMENT_LENGTH` | 100-200 | Fragment length range |
 | `FRAGMENT_INTERVAL` | 10-20 | Fragment interval range |
 | `XRAY_STARTUP_TIMEOUT` | 3 | Xray-core startup timeout (sec) |
-| `XRAY_BATCH_MODE` | single | Testing mode: single or batch |
-| `XRAY_BATCH_SIZE` | 200 | Configs per one Xray in batch mode (50-2000) |
+| `XRAY_BATCH_SIZE` | 500 | Configs per one Xray in batch mode (50-2000) |
 | `XRAY_BATCH_PROCESSES` | 1 | Parallel Xray processes in batch mode |
-| `XRAY_BATCH_PING_CONCURRENCY` | 200 | Async ping requests inside one chunk (10-1000) |
-| `XRAY_BATCH_STARTUP_DELAY_MS` | 1000 | Delay before ping (ms) |
+| `XRAY_BATCH_PING_CONCURRENCY` | 500 | Async ping requests inside one chunk (10-1000) |
+| `XRAY_BATCH_STARTUP_DELAY_MS` | 200 | Delay before ping (ms) |
 | `XRAY_BATCH_PORT_RANGE_SIZE` | 2000 | Port range per chunk |
 
 ## Run

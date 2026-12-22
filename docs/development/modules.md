@@ -225,11 +225,10 @@ userinfo — то место, где VLESS хранит id, а Trojan парол
 
 Вынесен из `xray_tester.py`. Оркестрирует конкурентное тестирование конфигов:
 
-- `test_batch()` — асинхронный batch (async wrapper с sync fallback)
-- `test_single_config()` — одиночный конфиг с retry и парсингом
-- `_run_single_config_test()` — extracted test loop с progress tracking (извлечена из внутренней closure)
-- `_test_batch_single()` — синхронный fallback через ThreadPoolExecutor
+- `test_batch()` — всегда идёт через shared-Xray chunk'и (режим один Xray на N конфигов)
+- `test_single_config()` — одиночный конфиг с retry и парсингом; используется fallback-изоляцией poison-конфигов
 - `_test_batch_shared_xray()` — chunk'и по `XRAY_BATCH_SIZE`, последовательно при `XRAY_BATCH_PROCESSES=1`, иначе пул; возвращает `working + failed`
+- `_test_batch_concurrent()` — делегирует пинг портов в `xray_batch_ops.ping_ports()`
 - `_process_single_chunk()` — один общий Xray на chunk, готовность первого и последнего inbound-порта, async-пинг через `xray_batch_ops.ping_ports()`
 - `_recover_failed_start()` — бисекция упавшего chunk'а: `xray run -test` находит poison URL, малые срезы уходят в одиночную изоляцию
 
@@ -261,7 +260,9 @@ userinfo — то место, где VLESS хранит id, а Trojan парол
 
 Отклоняются конфиги, которые парсятся, но валят xray на загрузке конфига:
 нерабочий UUID, мусорное значение `encryption=`, `flow=` у VLESS вне трёх значений,
-которые xray разбирает, непустой `flow=` у trojan, Hysteria v1, Hysteria2 с
+которые xray разбирает, непустой `flow=` у trojan, trojan с явным `security=none`
+(xray v26.12.22: `trojan without TLS is prohibited unless the server address is a
+private IP or domain`), Hysteria v1, Hysteria2 с
 `insecure=1` без `pinSHA256` — или с pin, который не является 32 байтами hex, —
 `type=`, который транспортный билдер не разрешает (удалённые `h2`, `h3`, `http`,
 `quic` и любое незарегистрированное имя; `splithttp` и `mkcp` в список не входят,
@@ -312,7 +313,6 @@ hysteria (`transport_internet.go:1777-1780`, v26.3.27) — такие конфи
 `SystemSpecs.detect()` — однократное обнаружение при старте: total RAM, CPU cores, WSL, container cgroup limits.
 
 **Методы:**
-- `safe_xray_workers()` — RAM-based: `(total - 200) / 24`, capped at `cpu * 40`.
 - `safe_url_workers()` — I/O-bound, generous: до 20.
 - `safe_fetch_workers()` — CPU-bound (TLS handshake), auto-detect. Low-CPU: `cpu * 4 + 4`, min 10. 4+ cores: `cpu * 10 + 10`, clamped [20, 50].
 - `safe_tcp_workers()` — очень лёгкий: до 150.

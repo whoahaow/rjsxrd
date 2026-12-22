@@ -144,8 +144,8 @@ class XrayTester:
     """Test VPN configs using Xray-core.
 
     Supports:
-    - Single config testing (one Xray process per config)
-    - Batch testing (multiple configs tested concurrently)
+    - Shared-Xray batch testing (one Xray process serves N configs via N SOCKS inbounds)
+    - Single config testing for poison-fallback isolation, chains, and IP verification
     - Proxy chain verification
     - Speed-based sorting (fastest configs first)
     """
@@ -558,32 +558,9 @@ class XrayTester:
 
             port_map[port] = url
 
-        if skipped_urls:
-            # Log first few skipped configs for debugging (verbose only in batch mode)
-            from config.settings import BATCH_MODE_OVERRIDE, XRAY_BATCH_MODE
-
-            _batch_mode = (
-                BATCH_MODE_OVERRIDE if BATCH_MODE_OVERRIDE is not None else XRAY_BATCH_MODE
-            )
-            if _batch_mode != "batch":
-                sample = skipped_urls[:5]
-                reasons: dict[str, int] = {}
-                for _, reason in sample:
-                    reasons[reason] = reasons.get(reason, 0) + 1
-                log(
-                    f"Skipped {len(skipped_urls)} invalid configs: {', '.join([f'{k}({v})' for k, v in list(reasons.items())[:3]])}..."
-                )
-
         if not port_map:
             return None, {}
 
-        from config.settings import BATCH_MODE_OVERRIDE, XRAY_BATCH_MODE
-
-        _effective = BATCH_MODE_OVERRIDE if BATCH_MODE_OVERRIDE is not None else XRAY_BATCH_MODE
-        if _effective != "batch":
-            log(
-                f"Created multi-config with {len(port_map)} valid inbounds (ports {min(port_map.keys())}-{max(port_map.keys())})"
-            )
         return config, port_map
 
     @staticmethod

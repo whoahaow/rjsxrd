@@ -181,14 +181,13 @@ class TestAHysteria2NodeNeedingNoVerification:
         assert "allowInsecure" in _xray_incompatible_reason(url)
 
 
-class TestBothModesRefuseTheSameConfig:
-    """Batch and single verification must reach the same verdict for one URL.
+class TestFallbackValidatorMatchesFilter:
+    """The per-config fallback validator must agree with the batch compat filter.
 
-    Batch mode applies the filter while building the shared xray config; single
-    mode never gets there, so it asks through `_quick_validate_url()`. Without
-    that second call site a URL is refused in one mode and reported to the error
-    stats as a parse failure in the other, and which one you see depends on a
-    setting that has nothing to do with the config.
+    Batch verification applies the filter while building the shared xray config;
+    the poison-fallback single-config path asks through `_quick_validate_url()`.
+    Without that second call site a URL is refused in one path and reported to
+    the error stats as a parse failure in the other.
     """
 
     @staticmethod
@@ -205,14 +204,14 @@ class TestBothModesRefuseTheSameConfig:
         return tester
 
     @pytest.mark.parametrize("url", [HY1_URL, HY2_INSECURE_URL])
-    def test_single_mode_refuses_what_the_filter_refuses(self, url: str) -> None:
+    def test_fallback_validator_refuses_what_the_filter_refuses(self, url: str) -> None:
         tester = self._tester()
         valid, error = tester._quick_validate_url(url)
 
         assert valid is False
         assert error == _xray_incompatible_reason(url)
 
-    def test_single_mode_still_accepts_a_testable_config(self) -> None:
+    def test_fallback_validator_still_accepts_a_testable_config(self) -> None:
         tester = self._tester()
 
         assert tester._quick_validate_url(VLESS_OK) == (True, "")
@@ -295,6 +294,24 @@ class TestConfigsThatFailAtConfigLoad:
 
     def test_a_trojan_without_flow_is_testable(self) -> None:
         assert _xray_incompatible_reason("trojan://pass@h.example.com:443?security=tls") == ""
+
+    @pytest.mark.parametrize("security", ["none", "NONE"])
+    def test_a_trojan_without_tls_is_refused(self, security: str) -> None:
+        """xray v26.12.22 rejects public trojan outbounds without TLS at load."""
+        url = f"trojan://pw@1.2.3.4:443?security={security}"
+
+        assert "trojan without TLS" in _xray_incompatible_reason(url)
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "trojan://pw@1.2.3.4:443",
+            "trojan://pw@1.2.3.4:443?security=tls",
+            "trojan://pw@1.2.3.4:443?security=reality",
+        ],
+    )
+    def test_a_trojan_with_tls_security_is_testable(self, url: str) -> None:
+        assert _xray_incompatible_reason(url) == ""
 
     def test_the_same_flow_on_vless_is_still_accepted(self) -> None:
         """The rule is about trojan, not about the word `flow`."""

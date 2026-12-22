@@ -310,4 +310,13 @@ def _xray_incompatible_reason(cfg: str) -> str:
         if flow_match and flow_match.group(1).strip("&#"):
             return "trojan with a non-empty flow (removed from xray)"
 
+    # Trojan without TLS is a load failure on public hosts in xray v26.12.22:
+    # `infra/conf: trojan without TLS is prohibited unless the server address is
+    # a private IP or domain`. The parser defaults omitted security to tls, so
+    # only an explicit `security=none` reaches this rejection.
+    if cfg_lower.startswith("trojan://"):
+        security = _query_value(cfg, "security")
+        if security is not None and security.lower() == "none":
+            return "trojan without TLS is prohibited by xray"
+
     return ""

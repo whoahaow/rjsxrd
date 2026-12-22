@@ -41,11 +41,9 @@ These flags override the values from `config/settings.py` for one run (without c
 
 | Flag | Description |
 |------|----------|
-| _(no flag)_ | Xray-core: launching a separate Xray process per config, HTTP test via SOCKS5. Maximum accuracy. |
+| _(no flag)_ | Xray-core: shared-Xray batch verification (one Xray per N configs, HTTP test via SOCKS5). |
 | `--tcp-ping` | TCP ping: fast testing via a TCP connection to host:port. 10-20x faster than Xray. Implicitly enables `--skip-xray`. |
 | `--skip-xray` | Skip verification — only raw files without testing |
-| `--batch-mode` | Batch mode: one Xray per N configs (shared Xray, less RAM). Overrides XRAY_BATCH_MODE. |
-| `--single-mode` | Single mode: one Xray per config (more isolation). Overrides XRAY_BATCH_MODE. |
 
 **Comparison of verification modes:**
 
@@ -111,13 +109,10 @@ All variables can be set via the `.env` file in the project root (see `.env.exam
 | `VALIDATION_TCP_CONCURRENCY` | 300 | TCP ping concurrency |
 | `VALIDATION_HTTP_CONCURRENCY` | 20 | HTTP check concurrency |
 | `VALIDATION_MAX_WORKERS` | 200 | Maximum verification threads |
-| `ASYNC_CONCURRENCY_WIN32` | 50 | Xray concurrency on Windows |
-| `ASYNC_CONCURRENCY_LINUX` | 300 | Xray concurrency on Linux |
 | `VALIDATION_TCP_TIMEOUT` | 3 | TCP connection timeout (s) |
 | `VALIDATION_HTTP_TIMEOUT` | 5 | HTTP request timeout (s) |
-| `XRAY_BATCH_MODE` | single | Testing mode: single or batch |
-| `XRAY_BATCH_SIZE` | 200 | Configs per one Xray in batch mode (50-2000) |
+| `XRAY_BATCH_SIZE` | 500 | Configs per one Xray in batch mode (50-2000) |
 | `XRAY_BATCH_PROCESSES` | 1 | Parallel Xray processes in batch mode |
-| `XRAY_BATCH_PING_CONCURRENCY` | 200 | Async ping requests inside one chunk (10-1000) |
-| `XRAY_BATCH_STARTUP_DELAY_MS` | 1000 | Delay before ping after Xray starts (ms) |
+| `XRAY_BATCH_PING_CONCURRENCY` | 500 | Async ping requests inside one chunk (10-1000) |
+| `XRAY_BATCH_STARTUP_DELAY_MS` | 200 | Delay before ping after Xray starts (ms) |
 | `XRAY_BATCH_PORT_RANGE_SIZE` | 2000 | Port range per chunk in batch mode |

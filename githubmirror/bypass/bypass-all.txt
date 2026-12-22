@@ -2,17 +2,16 @@
 #profile-update-interval: 1
 #support-url: https://t.me/rjsxrd
 #profile-web-page-url: https://github.com/whoahaow/rjsxrd
-#announce: t.me/rjsxrd · 11 configs · last update: 21:47 22/12/2026
+#announce: t.me/rjsxrd · 10 configs · last update: 23:04 22/12/2026
 #subscription-userinfo: upload=0; download=0; total=0; expire=0
 
-hysteria2://d4ca9415f0eac7897472e1e5b86d2e96@50.7.38.243:443?sni=promo.betust.net#%F0%9F%87%A8%F0%9F%87%BE%20%5BHY%5D%20%D0%9A%D0%B8%D0%BF%D1%80%20%235309%20%7C%20%D0%A0%D0%BE%D1%81%D0%A2%D1%83%D0%BD%D0%BD%D0%B5%D0%BB%D1%8C%20t.me%2Frjsxrd
 hysteria2://d4ca9415f0eac7897472e1e5b86d2e96@promo.betust.net:443?sni=promo.betust.net&alpn=h3#%F0%9F%87%BA%F0%9F%87%B8%20%5BHY%5D%20%D0%A1%D0%A8%D0%90%20%232070%20%7C%20%D0%A0%D0%BE%D1%81%D0%A2%D1%83%D0%BD%D0%BD%D0%B5%D0%BB%D1%8C%20t.me%2Frjsxrd
 hysteria2://9acefc01-f649-42f8-a09e-9d62414f140b@146.103.102.187:443?sni=docs.blog-forme.ru#%E6%AF%94%E5%88%A9%E6%97%B6_122301011%20t.me%2Frjsxrd
-hy2://d4ca9415f0eac7897472e1e5b86d2e96@50.7.38.243:443?sni=promo.betust.net#%F0%9F%8C%80%20CYBERPORTAL%20%7C%20White%20Keys%20%23329%20t.me%2Frjsxrd
 hy2://9acefc01-f649-42f8-a09e-9d62414f140b@146.103.102.187:443?sni=docs.blog-forme.ru#[130ms Нидерланды NL 🇳🇱 @vlesstrojan] [unverified]%20t.me%2Frjsxrd
-hysteria2://aa1277571258a76e3274aa6bb30e38aa@48.102.166.185:443?obfs=salamander&obfs-password=da46afcd70aee39439c6bfdafa387235#Бесплатный VPN tg:VLESSFORU 🇸🇪%20t.me%2Frjsxrd
-hy2://fuONZkOyTqFgecj0pfrlpP12@130.78.30.86:8445?sni=app.cdninkerov.ru#%F0%9F%8C%80%20CYBERPORTAL%20%7C%20White%20Keys%20%23665%20t.me%2Frjsxrd
-hysteria2://0eb8aa8e7d845ff385fb1f6307c8a95a@62.60.239.64:8443/?sni=vienna.allgoodvpn.su#Бесплатный VPN tg:VLESSFORU 🇦🇹%20t.me%2Frjsxrd
-hy2://d4ca9415f0eac7897472e1e5b86d2e96@promo.betust.net:443?sni=promo.betust.net#%F0%9F%8C%80%20CYBERPORTAL%20%7C%20White%20Keys%20%23582%20t.me%2Frjsxrd
+hysteria2://aa1277571258a76e3274aa6bb30e38aa@48.102.166.185:443?insecure=0&obfs=salamander&obfs-password=da46afcd70aee39439c6bfdafa387235#Бесплатный VPN tg:VLESSFORU 🇸🇪%20t.me%2Frjsxrd
+hysteria2://d4ca9415f0eac7897472e1e5b86d2e96@50.7.38.243:443?sni=promo.betust.net#%F0%9F%87%A8%F0%9F%87%BE%20%5BHY%5D%20%D0%9A%D0%B8%D0%BF%D1%80%20%235309%20%7C%20%D0%A0%D0%BE%D1%81%D0%A2%D1%83%D0%BD%D0%BD%D0%B5%D0%BB%D1%8C%20t.me%2Frjsxrd
+hy2://d4ca9415f0eac7897472e1e5b86d2e96@50.7.38.243:443?sni=promo.betust.net#%F0%9F%8C%80%20CYBERPORTAL%20%7C%20White%20Keys%20%23329%20t.me%2Frjsxrd
 hy2://aa1277571258a76e3274aa6bb30e38aa@48.102.166.185:443?obfs=salamander&obfs-password=da46afcd70aee39439c6bfdafa387235#%F0%9F%8C%80%20CYBERPORTAL%20%7C%20White%20Keys%20%23157%20t.me%2Frjsxrd
+hy2://d4ca9415f0eac7897472e1e5b86d2e96@promo.betust.net:443?sni=promo.betust.net#%F0%9F%8C%80%20CYBERPORTAL%20%7C%20White%20Keys%20%23582%20t.me%2Frjsxrd
 hy2://4e6e5846-ba8a-4282-8ba4-83f7512ea07a@31.56.184.37:37447?sni=sin.wolfrzb.com#%F0%9F%87%AC%F0%9F%87%B7%20%5BHY%5D%20%D0%93%D1%80%D0%B5%D1%86%D0%B8%D1%8F%20%233145%20%7C%20%D0%A0%D0%BE%D1%81%D0%A2%D1%83%D0%BD%D0%BD%D0%B5%D0%BB%D1%8C%20t.me%2Frjsxrd
+hysteria2://3736a333-65ab-4d59-a7c8-6f2023b4c930@daa92e0e9a3f276b529e6a07.excloud.fun:25005?sni=daa92e0e9a3f276b529e6a07.excloud.fun&fp=chrome&alpn=h3#Бесплатный VPN tg:VLESSFORU 🇪🇪%20t.me%2Frjsxrd

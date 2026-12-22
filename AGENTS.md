@@ -377,6 +377,7 @@ rjsxrd/
 #### `utils/xray_batch_ops.py` - Async Batch Ping & Poison Isolation
 - `ping_ports()` - Async curl_cffi engine with semaphore, fallback to one shared `xray_batch_ping` executor
 - `partition_poison_urls()` - O(log N) config-syntax search for outbounds xray rejects
+- `iter_chunk_results()` - bounded chunk pool with per-chunk deadline; timeouts become failed results
 - `chunk_timeout_ceiling()` - Scaled wall-time bound per chunk
 
 #### `utils/xray_helpers.py` - Xray Pure Helpers
@@ -681,7 +682,7 @@ correct a count here without correcting the guard's file too.
 - `test_git_auto_cleaner.py` - 24 auto-commit cleaner tests
 - `test_health_check.py` - 27 health check tests (DNS fallback, disk, memory, the xray version report)
 - `test_github_handler.py` - 22 GitHub handler tests (adapter pattern)
-- `test_xray_batch.py` - 30 BatchRunner tests
+- `test_xray_batch.py` - 31 BatchRunner tests
 - `test_telegram_proxy_scraper.py` - 21 Telegram proxy scraper tests
 - `test_proxy_monitor.py` - 19 proxy monitor tests
 - `test_pipeline_e2e.py` - 19 offline pipeline harness tests

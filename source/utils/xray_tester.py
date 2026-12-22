@@ -518,17 +518,23 @@ class XrayTester:
                 protocol = outbound.get("protocol", "")
                 settings = outbound.get("settings", {})
 
-                # Check VLESS/REALITY configs (flat settings since xray v26.12.22)
-                if protocol == "vless" and not settings.get("id"):
-                    skipped_urls.append((url, "VLESS/REALITY with empty UUID"))
+                if not settings.get("address") or not settings.get("port"):
+                    skipped_urls.append((url, "Missing flat address/port"))
                     continue
 
-                # Check Shadowsocks configs
-                if protocol == "shadowsocks" and not settings.get("password"):
-                    skipped_urls.append((url, "Shadowsocks with empty password"))
+                # Check VLESS/VMess flat credentials (xray v26.12.22)
+                if protocol in ("vless", "vmess") and not settings.get("id"):
+                    skipped_urls.append((url, f"{protocol.upper()} with empty id"))
                     continue
 
-                # Check Trojan configs
+                # Check Shadowsocks flat method/password
+                if protocol == "shadowsocks" and not (
+                    settings.get("method") and settings.get("password")
+                ):
+                    skipped_urls.append((url, "Shadowsocks with empty method/password"))
+                    continue
+
+                # Check Trojan flat password
                 if protocol == "trojan" and not settings.get("password"):
                     skipped_urls.append((url, "Trojan with empty password"))
                     continue

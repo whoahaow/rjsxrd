@@ -243,6 +243,7 @@ userinfo — то место, где VLESS хранит id, а Trojan парол
 - `proxy_url()` — `socks5h://127.0.0.1:{port}`, чтобы DNS резолвился через proxy
 - `ping_through_proxy_*()` — sync/async HTTP-пинг с проверкой статуса и тела ответа
 - `partition_poison_urls()` — рекурсивный поиск outbound'ов, из-за которых `xray run -test` не загружает конфиг
+- `iter_chunk_results()` — пул chunk'ов с дедлайном на chunk; таймаут возвращается как failed-результат, а не теряется
 - `chunk_timeout_ceiling()` — масштабируемый верхний предел времени chunk'а
 
 ## xray_compat.py — отбраковка несовместимых с Xray конфигов

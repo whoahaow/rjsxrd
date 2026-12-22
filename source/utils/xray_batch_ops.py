@@ -12,7 +12,8 @@ import concurrent.futures
 import math
 import threading
 import time
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import requests
@@ -214,7 +215,7 @@ def ping_ports(
             _ping_ports_async(port_map, timeout, worker_count, test_urls, validate, verbose)
         )
 
-    executor = ExecutorCache.get("xray_batch_ping", max_workers=worker_count)
+    executor = ExecutorCache.get("xray_batch_ping", max_workers=max(1, concurrency))
     futures = {
         executor.submit(_ping_port_sync, port, url, timeout, test_urls, validate, verbose): (
             port,
@@ -262,3 +263,63 @@ def chunk_timeout_ceiling(
     """Upper bound for a chunk: startup + request batches + margin."""
     batches = math.ceil(chunk_size / max(1, ping_concurrency))
     return startup_timeout + batches * timeout * max(1, test_url_count) + 30
+
+
+def iter_chunk_results(
+    chunks: list[list[str]],
+    max_workers: int,
+    ceiling: float,
+    process: Callable[..., list[tuple[str, bool, float]]],
+    process_args: tuple[Any, ...] = (),
+) -> Iterator[
+    tuple[
+        list[str],
+        int,
+        list[tuple[str, bool, float]] | None,
+        Exception | None,
+        bool,
+    ]
+]:
+    """Yield chunk results as they finish, enforcing a per-chunk deadline.
+
+    A bounded number of chunks are submitted at once so a queued chunk's
+    deadline starts when it actually starts. Timed-out chunks are reported
+    rather than dropped; an unkillable worker is left to its own internal
+    timeouts and the local pool is shut down without waiting on it.
+    """
+    queue = deque(enumerate(chunks))
+    pending: dict[concurrent.futures.Future, tuple[list[str], int, float]] = {}
+    workers = max(1, max_workers)
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+    poll = min(0.25, max(0.01, ceiling / 4))
+
+    def pump() -> None:
+        while len(pending) < workers and queue:
+            idx, chunk = queue.popleft()
+            future = executor.submit(process, chunk, idx, *process_args)
+            pending[future] = (chunk, idx, time.monotonic())
+
+    try:
+        pump()
+        while pending:
+            done, _ = concurrent.futures.wait(
+                pending,
+                timeout=poll,
+                return_when=concurrent.futures.FIRST_COMPLETED,
+            )
+            now = time.monotonic()
+            for future in list(pending):
+                chunk, idx, started = pending[future]
+                if future in done:
+                    del pending[future]
+                    try:
+                        yield chunk, idx, future.result(), None, False
+                    except Exception as exc:
+                        yield chunk, idx, None, exc, False
+                elif now - started >= ceiling:
+                    del pending[future]
+                    future.cancel()
+                    yield chunk, idx, None, None, True
+            pump()
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)

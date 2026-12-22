@@ -23,7 +23,7 @@ pytest --cov=fetchers --cov=utils  # With a coverage report
 ```
 
 Every test module declares its marker (`pytestmark`), so `-m unit` and
-`-m integration` actually select something: 1556 and 15 tests out of 1571
+`-m integration` actually select something: 1557 and 15 tests out of 1572
 (measured with `pytest --collect-only -q` under each marker). Only the two
 modules that reach the network and skip themselves when it is unavailable
 (`test_fetcher.py`, `test_ip_checker.py`) carry `integration`. Pure logic needs
@@ -37,7 +37,7 @@ third network call, the case fails on `seen == []` instead of passing quietly.
 
 ## Test structure
 
-**1571 tests** in 46 files. A full run takes around 70–80 seconds on the
+**1572 tests** in 46 files. A full run takes around 70–80 seconds on the
 development machine (Windows, Python 3.12); the time depends on disk and machine
 load, so measure with `pytest -q` on your own machine.
 
@@ -64,7 +64,7 @@ load, so measure with `pytest -q` on your own machine.
 | `test_git_auto_cleaner.py` | 24 | Auto-cleaning of auto-commits |
 | `test_health_check.py` | 27 | Health check: DNS fallback, disk, memory, token |
 | `test_github_handler.py` | 22 | GitHub API, rate limits, 409 conflicts, batch |
-| `test_xray_batch.py` | 30 | BatchRunner, shared xray, port allocation, poison-config bisection, latency-sorted progress callbacks, shared executor reuse, `socks5h://` and response-status validation |
+| `test_xray_batch.py` | 31 | BatchRunner, shared xray, port allocation, poison-config bisection, latency-sorted progress callbacks, shared executor reuse, `socks5h://` and response-status validation |
 | `test_xray_compat_filter.py` | 105 | `filter_xray_compatible`: which configs reach verification; accepted and refused transport names, flows and ciphers, the pbk/sid/pinSHA256 bounds |
 | `test_telegram_proxy_scraper.py` | 21 | Extracting MTProto and SOCKS5 from content |
 | `test_proxy_monitor.py` | 19 | Chain monitoring, stop event |

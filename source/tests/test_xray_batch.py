@@ -431,6 +431,36 @@ class TestBatchRecoveryAndProgress:
             assert snapshot == sorted(snapshot, key=lambda u: latency[u])
         assert reported[-1] == [urls[1], urls[2], urls[0]]
 
+    def test_parallel_chunk_timeout_marks_failed_and_keeps_healthy(self):
+        import time
+
+        runner, tester = self._make_runner()
+        urls = ["vless://slow", "vless://fast"]
+
+        def fake_chunk(chunk, idx, timeout, concurrency, verbose, startup_delay):
+            if chunk == ["vless://slow"]:
+                time.sleep(0.3)
+            return [(chunk[0], True, 5.0)]
+
+        runner._process_single_chunk = MagicMock(side_effect=fake_chunk)
+        with (
+            mock_patch("config.settings.XRAY_BATCH_SIZE", 1),
+            mock_patch("config.settings.XRAY_BATCH_PROCESSES", 2),
+            mock_patch("config.settings.XRAY_BATCH_STARTUP_DELAY_MS", 0),
+            mock_patch("utils.xray_batch.chunk_timeout_ceiling", return_value=0.05),
+            mock_patch("utils.xray_batch._tqdm_sync", MagicMock()),
+        ):
+            result = runner._test_batch_shared_xray(urls, timeout=1.0)
+
+        by_url = {url: ok for url, ok, _ in result}
+        assert len(result) == 2
+        assert by_url["vless://fast"] is True
+        assert by_url["vless://slow"] is False
+        assert any(
+            call.kwargs.get("category") == "batch_timeout"
+            for call in tester._track_error.call_args_list
+        )
+
     def test_chunks_do_not_create_per_chunk_executors(self):
         from utils.executor_cache import ExecutorCache
 
@@ -503,7 +533,7 @@ class TestBatchPingEngine:
 
         import utils.xray_batch_ops as ops
 
-        names = []
+        calls = []
 
         class FakeExecutor:
             def submit(self, fn, *args, **kwargs):
@@ -512,17 +542,17 @@ class TestBatchPingEngine:
                 return future
 
         def fake_get(cls, name, max_workers=None):
-            names.append(name)
+            calls.append((name, max_workers))
             return FakeExecutor()
 
         monkeypatch.setattr(ops, "CURL_CFFI_AVAILABLE", False)
         monkeypatch.setattr(ops.ExecutorCache, "get", classmethod(fake_get))
 
-        results = ops.ping_ports({1: "a", 2: "b"}, 1.0, 2, ["u"], lambda *args: True)
+        results = ops.ping_ports({1: "a", 2: "b"}, 1.0, 5, ["u"], lambda *args: True)
 
         assert len(results) == 2
-        assert names == ["xray_batch_ping"]
-        assert not [name for name in names if name.startswith("batch_chunk_")]
+        assert calls == [("xray_batch_ping", 5)]
+        assert not [name for name, _ in calls if name.startswith("batch_chunk_")]
 
     def test_async_ping_engine_runs_every_port(self, monkeypatch):
         import utils.xray_batch_ops as ops

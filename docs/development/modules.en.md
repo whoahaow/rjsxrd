@@ -262,6 +262,7 @@ Extracted from `xray_batch.py` so that file stays within its module-size budget.
 - `proxy_url()` — `socks5h://127.0.0.1:{port}` so DNS resolves through the proxy
 - `ping_through_proxy_*()` — sync/async HTTP ping with status and body validation
 - `partition_poison_urls()` — recursive search for outbounds that make `xray run -test` reject a config
+- `iter_chunk_results()` — bounded chunk pool with a per-chunk deadline; a timeout is returned as failed results, not dropped
 - `chunk_timeout_ceiling()` — scaled upper bound for a chunk's wall time
 
 ## xray_compat.py — configs xray cannot load

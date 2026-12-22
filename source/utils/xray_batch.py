@@ -27,6 +27,7 @@ from utils.progress import get_sync_pbar as _tqdm_sync
 from utils.smart_eta import SmartETA
 from utils.xray_batch_ops import (
     chunk_timeout_ceiling,
+    iter_chunk_results,
     partition_poison_urls,
     ping_ports,
     ping_through_proxy_async,
@@ -401,36 +402,21 @@ class BatchRunner:
                 default_timeout,
                 len(self.tester.TEST_URLS),
             )
-            with concurrent.futures.ThreadPoolExecutor(max_workers=max_processes) as executor:
-                future_to_chunk = {
-                    executor.submit(
-                        self._process_single_chunk,
-                        chunks[i],
-                        i,
-                        default_timeout,
-                        per_chunk_concurrency,
-                        verbose,
-                        startup_delay,
-                    ): (chunks[i], i)
-                    for i in range(num_chunks)
-                }
-                for future in concurrent.futures.as_completed(future_to_chunk):
-                    chunk_urls, idx = future_to_chunk[future]
-                    try:
-                        chunk_results = future.result(timeout=ceiling)
-                    except concurrent.futures.TimeoutError:
-                        self.tester._track_error(
-                            f"Chunk {idx + 1} timed out", category="batch_timeout"
-                        )
-                        log(f"Chunk {idx + 1}: timed out after {ceiling:.1f}s")
-                        chunk_results = [(url, False, 0.0) for url in chunk_urls]
-                    except Exception as e:
-                        self.tester._track_error(
-                            f"Chunk {idx + 1} failed: {e}", category="batch_error"
-                        )
-                        log(f"Chunk {idx + 1}: failed: {e}")
-                        chunk_results = [(url, False, 0.0) for url in chunk_urls]
-                    _record_chunk(chunk_urls, chunk_results)
+            process_args = (default_timeout, per_chunk_concurrency, verbose, startup_delay)
+            for chunk_urls, idx, chunk_outcome, error, timed_out in iter_chunk_results(
+                chunks, max_processes, ceiling, self._process_single_chunk, process_args
+            ):
+                if timed_out:
+                    self.tester._track_error(f"Chunk {idx + 1} timed out", category="batch_timeout")
+                    log(f"Chunk {idx + 1}: timed out after {ceiling:.1f}s")
+                elif error is not None:
+                    self.tester._track_error(
+                        f"Chunk {idx + 1} failed: {error}", category="batch_error"
+                    )
+                    log(f"Chunk {idx + 1}: failed: {error}")
+                if chunk_outcome is None:
+                    chunk_outcome = [(url, False, 0.0) for url in chunk_urls]
+                _record_chunk(chunk_urls, chunk_outcome)
 
         pbar.close()
 

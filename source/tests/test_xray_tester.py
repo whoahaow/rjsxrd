@@ -282,3 +282,137 @@ class TestTlsFragmentStage:
         assert process is None
         assert "binary" in error.lower(), f"unhelpful failure reason: {error!r}"
         assert after <= before, "the temp config file leaked on the failure path"
+
+
+class TestXrayProcessIO:
+    """Process output must go to a file so long-running xray cannot pipe-block."""
+
+    def _tester(self):
+        from utils.xray_tester import XrayTester
+
+        return XrayTester(xray_path="/fake/xray")
+
+    def test_crash_output_is_captured_from_file_without_pipes(self, monkeypatch):
+        import subprocess
+
+        import utils.xray_tester as xt
+
+        captured = {}
+
+        class FakeProcess:
+            pid = 424242
+
+            def poll(self):
+                return 1
+
+            def wait(self, timeout=None):
+                return 1
+
+        def fake_popen(cmd, **kwargs):
+            captured.update(kwargs)
+            # More than the 64 KB pipe buffer would have deadlocked a PIPE child.
+            kwargs["stdout"].write(b"failed to load config: infra/conf\n" * 5000)
+            return FakeProcess()
+
+        monkeypatch.setattr(xt.subprocess, "Popen", fake_popen)
+        tester = self._tester()
+        config = {
+            "inbounds": [{"port": 1234, "protocol": "socks"}],
+            "outbounds": [{"tag": "proxy", "protocol": "freedom"}],
+        }
+        before_json = set(glob.glob(os.path.join(tempfile.gettempdir(), "xray_*.json")))
+        before_log = set(glob.glob(os.path.join(tempfile.gettempdir(), "xray_out_*.log")))
+
+        success, process, error = tester.start_xray_instance(config, 1234)
+
+        after_json = set(glob.glob(os.path.join(tempfile.gettempdir(), "xray_*.json")))
+        after_log = set(glob.glob(os.path.join(tempfile.gettempdir(), "xray_out_*.log")))
+        assert success is False and process is None
+        assert "failed to load config" in error
+        assert captured["stdout"] is not subprocess.PIPE
+        assert captured["stderr"] is not subprocess.PIPE
+        assert captured["stderr"] == subprocess.STDOUT
+        assert after_json <= before_json
+        assert after_log <= before_log
+
+    def test_running_process_cleans_its_output_file_on_stop(self, monkeypatch):
+        import subprocess
+
+        import utils.xray_tester as xt
+
+        captured = {}
+
+        class FakeProcess:
+            pid = 424243
+
+            def poll(self):
+                return None
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+
+            def wait(self, timeout=None):
+                return 0
+
+        def fake_popen(cmd, **kwargs):
+            captured.update(kwargs)
+            return FakeProcess()
+
+        monkeypatch.setattr(xt.subprocess, "Popen", fake_popen)
+        monkeypatch.setattr(xt.default_registry, "register", lambda *a, **k: None)
+        monkeypatch.setattr(xt.default_registry, "unregister", lambda *a, **k: None)
+        tester = self._tester()
+        monkeypatch.setattr(tester, "_wait_for_port", lambda port, timeout=1.5: True)
+        config = {
+            "inbounds": [{"port": 1234, "protocol": "socks"}],
+            "outbounds": [{"tag": "proxy", "protocol": "freedom"}],
+        }
+
+        success, process, error = tester.start_xray_instance(config, 1234)
+
+        assert success is True and process is not None
+        assert captured["stdout"] is not subprocess.PIPE
+        assert captured["stderr"] == subprocess.STDOUT
+        output_file = tester._output_files[process.pid]
+        assert os.path.exists(output_file)
+
+        tester.stop_xray_process(process)
+
+        assert not os.path.exists(output_file)
+        assert process.pid not in tester._output_files
+
+
+class TestBatchConfigHelpers:
+    """Port allocation and config-syntax validation stay bounded and offline."""
+
+    def test_allocate_ports_stays_below_limit_and_skips_busy(self):
+        from utils.xray_helpers import allocate_ports
+
+        assert allocate_ports(31998, 5, 32000, 10, {31999}) == [31998]
+        assert allocate_ports(25000, 3, 32000, 10, {25000, 25002}) == [25001, 25003, 25004]
+
+    def test_validate_config_syntax_uses_xray_test_mode(self, monkeypatch):
+        import utils.xray_helpers as helpers
+
+        captured = {}
+
+        class Result:
+            returncode = 0
+            stdout = "Configuration OK."
+            stderr = ""
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            return Result()
+
+        monkeypatch.setattr(helpers.subprocess, "run", fake_run)
+
+        ok, detail = helpers.validate_config_syntax("/fake/xray", {"outbounds": []})
+
+        assert ok is True
+        assert "Configuration OK." in detail
+        assert captured["cmd"][:2] == ["/fake/xray", "run"]
+        assert "-test" in captured["cmd"] and "-config" in captured["cmd"]

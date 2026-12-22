@@ -4,8 +4,14 @@ Pure functions for error tracking, URL validation, TCP ping, and response
 validation. These have no dependency on XrayTester instance state.
 """
 
+import contextlib
+import json
+import os
 import re
 import socket
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 
@@ -90,6 +96,121 @@ def wait_for_ports(ports: list[int], timeout: float | None = None) -> bool:
     if pending_ports:
         log(f"WARNING: {len(pending_ports)}/{len(ports)} ports never opened after {timeout:.1f}s")
     return len(pending_ports) == 0
+
+
+def snapshot_busy_tcp_ports() -> set[int] | None:
+    """Return local TCP ports currently in use, or None when psutil cannot answer.
+
+    One snapshot per chunk keeps port allocation monotonic instead of probing
+    every candidate with a socket syscall. Platforms where psutil denies the
+    connection table fall back to bind probing.
+    """
+    try:
+        from utils.psutil_available import HAS_PSUTIL, psutil
+
+        if not HAS_PSUTIL or psutil is None:
+            return None
+        return {conn.laddr.port for conn in psutil.net_connections(kind="tcp") if conn.laddr}
+    except Exception:  # psutil's error hierarchy differs across platforms
+        return None
+
+
+def allocate_ports(
+    base_port: int,
+    count: int,
+    port_limit: int,
+    max_probe_attempts: int,
+    busy_ports: set[int] | None = None,
+) -> list[int]:
+    """Allocate up to ``count`` ports monotonically below ``port_limit``.
+
+    With a busy-port snapshot, candidates are skipped in memory. Without one,
+    each candidate is bind-probed (no SO_REUSEADDR) so a port in TIME_WAIT is
+    not handed to xray, which would fail to bind it.
+    """
+    allocated: list[int] = []
+    port = base_port
+    scanned = 0
+    scan_limit = count + max_probe_attempts
+    while port < port_limit and len(allocated) < count and scanned < scan_limit:
+        scanned += 1
+        if busy_ports is not None:
+            if port not in busy_ports:
+                allocated.append(port)
+            port += 1
+            continue
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(0.1)
+            sock.bind(("127.0.0.1", port))
+            sock.close()
+            allocated.append(port)
+        except (OSError, OverflowError):
+            pass
+        port += 1
+    return allocated
+
+
+def validate_config_syntax(xray_path: str | None, config: dict) -> tuple[bool, str]:
+    """Load ``config`` with ``xray run -test`` without opening listening sockets."""
+    if not xray_path:
+        return False, "Xray binary not found"
+    try:
+        payload = json.dumps(config, separators=(",", ":"))
+    except (TypeError, ValueError) as e:
+        return False, f"Invalid JSON config: {e}"
+
+    fd, config_path = tempfile.mkstemp(suffix=".json", prefix="xray_test_")
+    try:
+        os.chmod(config_path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(payload)
+        cmd = [xray_path, "run", "-test", "-config", config_path]
+        if sys.platform == "win32":
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        else:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        detail = (result.stderr or result.stdout or "").strip()
+        return result.returncode == 0, detail[:1000]
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+    finally:
+        cleanup_file(config_path)
+
+
+def create_output_file() -> str | None:
+    """Create a private temp file for xray stdout/stderr redirection."""
+    try:
+        fd, path = tempfile.mkstemp(suffix=".log", prefix="xray_out_")
+        os.chmod(path, 0o600)
+        os.close(fd)
+        return path
+    except OSError:
+        return None
+
+
+def read_output_file(path: str | None) -> str:
+    """Read captured xray output; missing or unreadable files are empty."""
+    if not path:
+        return ""
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def cleanup_file(path: str | None) -> None:
+    """Remove a temp file if it exists."""
+    if path and os.path.exists(path):
+        with contextlib.suppress(OSError):
+            os.unlink(path)
 
 
 # Error tracking state (module-level, not tied to XrayTester)

@@ -111,6 +111,7 @@ rjsxrd/
 │   │   ├── file_writer.py          # Config file writing helpers
 │   │   ├── url_payload.py          # One rule for where a base64 payload stops: the remark and query tail
 │   │   ├── xray_batch.py           # BatchRunner for concurrent Xray testing
+│   │   ├── xray_batch_ops.py       # Async batch ping engine and poison isolation
 │   │   ├── xray_compat.py          # Configs xray cannot load, refused before verification (rules read at v26.3.27)
 │   │   ├── xray_helpers.py         # Pure helper functions for Xray testing
 │   │   ├── xray_stream_settings.py   # streamSettings section builders shared by the parsers and the verifier
@@ -368,10 +369,20 @@ rjsxrd/
 - `test_single_config()` - Single config test with retry
 - `_run_single_config_test()` - Extracted test loop with progress tracking (extracted from inner closure)
 - `_test_batch_single()` - Sync fallback path with ThreadPoolExecutor
+- `_test_batch_shared_xray()` - Shared-xray chunks: sequential when `XRAY_BATCH_PROCESSES=1`, async ping, latency-sorted progress callbacks, returns `working + failed`
+- `_process_single_chunk()` - One shared xray per chunk with first/last inbound readiness and startup-failure recovery
+- `_recover_failed_start()` - `xray run -test` poison isolation, recursive bisection, and single-config fallback for small slices
 - Owns ETA tracking, progress bars, and result aggregation
 
+#### `utils/xray_batch_ops.py` - Async Batch Ping & Poison Isolation
+- `ping_ports()` - Async curl_cffi engine with semaphore, fallback to one shared `xray_batch_ping` executor
+- `partition_poison_urls()` - O(log N) config-syntax search for outbounds xray rejects
+- `chunk_timeout_ceiling()` - Scaled wall-time bound per chunk
+
 #### `utils/xray_helpers.py` - Xray Pure Helpers
-- `wait_for_port()` - Poll TCP port until listening or timeout
+- `wait_for_port()` / `wait_for_ports()` - Poll TCP ports until listening or timeout
+- `snapshot_busy_tcp_ports()` / `allocate_ports()` - Busy-port snapshot and monotonic allocation below the platform limit
+- `validate_config_syntax()` - `xray run -test -config` config-load check (no listening sockets)
 
 #### `utils/bypass_builder.py` - Bypass Config Verification
 - `verify_config_file()` - Xray/TCP verification of configs with optional progress callback
@@ -542,33 +553,33 @@ python main.py --proxy-chain="vless://hop1,vless://hop2,vless://hop3"
 ### Batch Mode (Shared Xray)
 Batch mode drastically reduces RAM when testing 1000+ configs. Instead of spawning one xray per config (each 50MB), it spawns one xray per N configs with N SOCKS inbounds — **v2rayN-style**.
 
-**Chunks run in parallel** via ThreadPoolExecutor, up to `XRAY_BATCH_PROCESSES` at once.
+**Chunks run sequentially when `XRAY_BATCH_PROCESSES=1` (default); a larger value runs them in a ThreadPoolExecutor.**
 
-| Metric | Single mode (per config) | Batch mode (parallel chunks) |
+| Metric | Single mode (per config) | Batch mode (shared chunks) |
 |--------|------------------------|------------------------------|
-| Xray instances for 1000 configs | 1000 (at concurrency cap) | 10 (at 100 configs/xray, 10 parallel) |
-| RAM at peak | 50MB × concurrency cap = 15GB at 300 | 50MB × processes = 500MB at 10 |
-| Time for 1000 configs | ~10s (at 300 concurrency, OOM risk) | ~2.5s (10 parallel chunks) |
-| Config file writes | 1000 | 10 |
-| Ports used | 1000 | 300 (100 × 3 safety margin per chunk) |
+| Xray instances for 1000 configs | 1000 (at concurrency cap) | 5 at `XRAY_BATCH_SIZE=200` (sequential) |
+| RAM at peak | 50MB × concurrency cap = 15GB at 300 | 50MB × processes = 50MB at 1 |
+| Config file writes | 1000 | 5 (chunk count) |
+| Ports used | 1000 | N inbounds per chunk, allocated from one busy-port snapshot |
 
 **Settings** (all env-overridable, see `source/config/settings.py`):
 - `XRAY_BATCH_MODE` — `"single"` (default) or `"batch"`. Controls which test path is used.
-- `XRAY_BATCH_SIZE` — max configs per shared xray (default 1000, range 50-2000). v2rayN uses 1000.
+- `XRAY_BATCH_SIZE` — max configs per shared xray (default 200, range 50-2000). 200 keeps a 1 GB VPS responsive; desktop runs can raise it.
 - `XRAY_BATCH_PROCESSES` — concurrent xray processes (default 1, must be 1 for stable operation).
+- `XRAY_BATCH_PING_CONCURRENCY` — async HTTP pings inside one chunk (default 200, range 10-1000).
 - `XRAY_BATCH_STARTUP_DELAY_MS` — delay after xray start before pinging (default 1000ms, range 50-5000).
 - `XRAY_BATCH_PORT_RANGE_SIZE` — port range per chunk (default 2000, range 100-5000). Must be ≥ XRAY_BATCH_SIZE × 2.
 
 **CLI override**: `--batch-mode` / `--single-mode` forces the mode for one run without changing the env var or settings file.
 
-**Architecture (parallel chunks):**
+**Architecture (shared chunks):**
 1. Configs are chunked by `XRAY_BATCH_SIZE`
-2. Up to `XRAY_BATCH_PROCESSES` chunks run **in parallel** via ThreadPoolExecutor
-3. Each chunk builds ONE xray config with N SOCKS inbounds (`create_multi_config()`)
-4. Each chunk starts ONE xray, waits `XRAY_BATCH_STARTUP_DELAY_MS` for port binding
-5. Each chunk tests all its profiles concurrently through their assigned SOCKS ports
-6. Each chunk kills its xray when done
-7. Results are aggregated from all chunks, sorted by latency
+2. With `XRAY_BATCH_PROCESSES=1` chunks run in a sequential loop; larger values use ThreadPoolExecutor with a scaled chunk timeout
+3. Each chunk builds ONE xray config with N SOCKS inbounds (`create_multi_config()`); outbounds start with `block`/`blackhole` (no `direct`/`freedom` fallback) and ports are allocated monotonically below the platform limit from one busy-port snapshot
+4. Each chunk starts ONE xray with stdout/stderr redirected to a temp file; readiness waits for the first and last inbound ports
+5. Each chunk pings its profiles asynchronously via `curl_cffi.AsyncSession` and `socks5h://` with a semaphore capped by `XRAY_BATCH_PING_CONCURRENCY`
+6. If shared xray fails startup, `xray run -test` isolates schema-poison URLs in O(log N); the chunk is bisected and small slices fall back to single-config isolation
+7. Each chunk kills its xray and removes temp files; results are aggregated as `working + failed`, working sorted by latency
 
 ### Caching
 - **DNS cache** with 60s TTL (lock-free, aiodns resolver)
@@ -578,7 +589,7 @@ Batch mode drastically reduces RAM when testing 1000+ configs. Instead of spawni
 ### Network Optimizations
 - **curl_cffi** instead of requests (2-3x faster, TLS fingerprinting, anti-bot bypass)
 - **FetchResult** return type — never raises exceptions, always inspect `.success` first
-- **SOCKS proxy format** `socks://` for curl_cffi compatibility
+- **SOCKS proxy format** `socks5h://` for remote DNS through the proxy
 - **Remote DNS** via `socks5h://` to prevent DNS leaks
 - **Environment proxy** support (HTTPS_PROXY/HTTP_PROXY/ALL_PROXY)
 
@@ -654,7 +665,7 @@ correct a count here without correcting the guard's file too.
 - `test_extract_host_port.py` - 35 host/port tests, split out of the file-utils file: the scheme dispatch, the encoded vmess/ssr/`ss://` addresses, bracketed IPv6
 - `test_fetch_guard_scope.py` - 70 destination-guard tests (refused ranges, the allowlist, the warning-filter walk)
 - `test_fetch_posture.py` - 55 fetch-security tests (refusals, the token host set, the run conditions)
-- `test_xray_tester.py` - 10 tester lifecycle tests (signals, startup timeout, fragment stage)
+- `test_xray_tester.py` - 14 tester lifecycle tests (signals, startup timeout, fragment stage, process I/O, syntax validation)
 - `test_protocol_parsers.py` - 45 URL-to-outbound tests, split out of the tester file
 - `test_stream_settings_builders.py` - 25 `streamSettings` tests, split out of the parsers file: xray's own key names, the transport aliases, the fingerprint fallback, the shared vmess builder
 - `test_vpn_config.py` - 35 VPNConfig typed dataclass tests
@@ -670,7 +681,7 @@ correct a count here without correcting the guard's file too.
 - `test_git_auto_cleaner.py` - 24 auto-commit cleaner tests
 - `test_health_check.py` - 27 health check tests (DNS fallback, disk, memory, the xray version report)
 - `test_github_handler.py` - 22 GitHub handler tests (adapter pattern)
-- `test_xray_batch.py` - 21 BatchRunner tests
+- `test_xray_batch.py` - 30 BatchRunner tests
 - `test_telegram_proxy_scraper.py` - 21 Telegram proxy scraper tests
 - `test_proxy_monitor.py` - 19 proxy monitor tests
 - `test_pipeline_e2e.py` - 19 offline pipeline harness tests

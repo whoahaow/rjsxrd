@@ -229,8 +229,21 @@ userinfo — то место, где VLESS хранит id, а Trojan парол
 - `test_single_config()` — одиночный конфиг с retry и парсингом
 - `_run_single_config_test()` — extracted test loop с progress tracking (извлечена из внутренней closure)
 - `_test_batch_single()` — синхронный fallback через ThreadPoolExecutor
+- `_test_batch_shared_xray()` — chunk'и по `XRAY_BATCH_SIZE`, последовательно при `XRAY_BATCH_PROCESSES=1`, иначе пул; возвращает `working + failed`
+- `_process_single_chunk()` — один общий Xray на chunk, готовность первого и последнего inbound-порта, async-пинг через `xray_batch_ops.ping_ports()`
+- `_recover_failed_start()` — бисекция упавшего chunk'а: `xray run -test` находит poison URL, малые срезы уходят в одиночную изоляцию
 
 Владеет ETA-трекингом, прогресс-барами и агрегацией результатов.
+
+## xray_batch_ops.py — async ping и изоляция poison URL
+
+Вынесен из `xray_batch.py`, чтобы тот остался в бюджете размера модуля.
+
+- `ping_ports()` — асинхронный движок через `curl_cffi.AsyncSession` и семафор; fallback на один общий `ExecutorCache`-пул с именем `xray_batch_ping`
+- `proxy_url()` — `socks5h://127.0.0.1:{port}`, чтобы DNS резолвился через proxy
+- `ping_through_proxy_*()` — sync/async HTTP-пинг с проверкой статуса и тела ответа
+- `partition_poison_urls()` — рекурсивный поиск outbound'ов, из-за которых `xray run -test` не загружает конфиг
+- `chunk_timeout_ceiling()` — масштабируемый верхний предел времени chunk'а
 
 ## xray_compat.py — отбраковка несовместимых с Xray конфигов
 

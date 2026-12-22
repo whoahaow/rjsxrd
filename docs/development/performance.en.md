@@ -88,7 +88,7 @@ MAX_WORKERS=80                # Parallel URL downloads (default 50)
 | 22000-23999 | Proxy chains (dialerProxy) |
 | 24000-24999 | Persistent proxies |
 
-Ports are allocated dynamically from the ranges above. For batch testing, the 20000-21999 range (2000 ports) was increased from 1000 to avoid TIME_WAIT conflicts. `XRAY_PORT_MAX_ATTEMPTS=10` attempts for a free port.
+Ports are allocated from the 20000-21999 range after one snapshot of busy TCP ports (`psutil`) with monotonic selection below the platform limit; bind-probe fallback is used when the snapshot is unavailable. `XRAY_PORT_MAX_ATTEMPTS=10` bounds the scan margin.
 
 ### Batch mode (Shared Xray)
 
@@ -103,28 +103,31 @@ XRAY_BATCH_MODE=batch python main.py --dry-run --tcp-ping
 python main.py --dry-run --tcp-ping --batch-mode
 ```
 
-**How concurrency works:**
-- 1000 configs → 1 chunk of 1000 configs (`XRAY_BATCH_SIZE=1000`)
-- Chunks run via ThreadPoolExecutor (`XRAY_BATCH_PROCESSES=1` by default)
-- Each chunk: one Xray with 1000 inbounds → 1000ms wait → ping all 1000 in parallel
-- **Result:** ~2.5 s for all 1000 configs, ~50MB RAM
+**How it works:**
+- Configs are chunked by `XRAY_BATCH_SIZE` (default 200 — safe on a 1 GB VPS; range 50-2000)
+- With `XRAY_BATCH_PROCESSES=1` chunks run sequentially (the v2rayN design); a larger value uses a process pool
+- Each chunk runs one Xray with N inbounds; readiness waits for the first and last inbound port
+- Pings run asynchronously through `curl_cffi` and `socks5h://` (remote DNS); per-chunk concurrency is `XRAY_BATCH_PING_CONCURRENCY` (default 200, range 10-1000)
+- A startup crash caused by a poison config no longer drops the chunk: `xray run -test` isolates the bad URL in O(log N), followed by recursive bisection and single-config isolation for small slices
+- Xray stdout/stderr go to a temp file instead of pipes, so long output cannot block the process
 
 **Mode comparison:**
 
 | Characteristic | Single (1 Xray per config) | Batch (shared Xray) |
 |----------------|---------------------------|---------------------|
-| Xray processes for 1000 configs | 1000 (up to the concurrency limit) | 1 (1 chunk × 1000, with `XRAY_BATCH_PROCESSES=1`) |
+| Xray processes for 1000 configs | 1000 (up to the concurrency limit) | 5 at `XRAY_BATCH_SIZE=200` (1 at 1000) |
 | Peak RAM | ~50MB × concurrency limit (15GB at 300) | ~50MB × processes (50MB at 1) |
-| Time for 1000 configs | ~10s (at 300 concurrency, OOM risk) | ~2.5s (1 chunk × 1000 configs) |
-| Isolation | Full | Partial (Xray crash = the whole chunk) |
-| Startup delay | 500ms × number of rounds | 1000ms × 1 (port polling) |
+| Isolation | Full | Partial: bisection + single-config isolation of poison URLs |
+| Readiness wait | Process port | First and last inbound |
+| Proxy ping | `curl_cffi` / `socks5h://` | `curl_cffi` async / `socks5h://` |
 
 **Configuration (environment variables):**
 
 ```bash
 XRAY_BATCH_MODE=batch               # "single" (default) or "batch"
-XRAY_BATCH_SIZE=1000                # Configs per one Xray (50-2000)
+XRAY_BATCH_SIZE=200                 # Configs per one Xray (50-2000)
 XRAY_BATCH_PROCESSES=1              # Parallel Xray processes (usually 1)
+XRAY_BATCH_PING_CONCURRENCY=200     # Async ping requests inside one chunk (10-1000)
 XRAY_BATCH_STARTUP_DELAY_MS=1000    # Delay before ping (50-5000ms, default 1000)
 XRAY_BATCH_PORT_RANGE_SIZE=2000     # Port range per chunk (100-5000)
 ```

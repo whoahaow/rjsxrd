@@ -23,7 +23,7 @@ pytest --cov=fetchers --cov=utils  # С отчётом о покрытии
 ```
 
 Маркеры проставлены на каждом тестовом модуле (`pytestmark`), поэтому `-m unit`
-и `-m integration` действительно что-то выбирают: 1543 и 15 тестов из 1558
+и `-m integration` действительно что-то выбирают: 1556 и 15 тестов из 1571
 (замер — `pytest --collect-only -q` с тем и другим маркером). Сеть трогают
 только два модуля (`test_fetcher.py`, `test_ip_checker.py`) — они помечены
 `integration`. Чистая логика сети не требует и лежит в unit-модулях, включая
@@ -36,7 +36,7 @@ api.github.com, и это измерено, а не предполагается
 
 ## Структура тестов
 
-Всего **1558 тестов** в 46 файлах. Полный прогон на машине разработки (Windows,
+Всего **1571 тестов** в 46 файлах. Полный прогон на машине разработки (Windows,
 Python 3.12) занимает около 70–80 секунд; время зависит от диска и загрузки
 машины, поэтому ориентируйтесь на `pytest -q` у себя.
 
@@ -48,7 +48,7 @@ Python 3.12) занимает около 70–80 секунд; время зав
 | `test_file_utils.py` | 79 | `deduplicate_configs`, `is_valid_vpn_config_url`, `filter_secure_configs`, чанкование SNI/CIDR-фильтра |
 | `test_remark_invariance.py` | 273 | ремарк `#name` не меняет вердикт ни одного читателя: host/port, оба строителя outbound, вердикт безопасности, ключ дедупликации, compat-фильтр |
 | `test_extract_host_port.py` | 35 | `extract_host_port` по каждой форме URL: dispatch по схеме, кодированные vmess/ssr/`ss://`-адреса, IPv6 в скобках |
-| `test_xray_tester.py` | 10 | Сигналы, startup-timeout и hang-safety, TLS fragment stage, утечка temp-конфига |
+| `test_xray_tester.py` | 14 | Сигналы, startup-timeout и hang-safety, TLS fragment stage, утечка temp-конфига, захват stdout/stderr в файл, очистка output-файлов, проверка синтаксиса через `xray run -test` |
 | `test_download_xray.py` | 5 | Пин `XRAY_VERSION` ставит нужную версию вместо автообновления; по умолчанию установленный бинарник не обновляется |
 | `test_protocol_parsers.py` | 46 | `_url_to_outbound()` по каждой форме URL: dispatch, отклонённые шифры и плагины, SSR-пароли, отсутствие парсера у v1/TUIC, `create_multi_config` с плоскими `settings` |
 | `test_stream_settings_builders.py` | 31 | блоки `streamSettings` против ключей, которые читает `StreamConfig`: алиасы транспортов, fingerprint с fallback, общий builder для vmess |
@@ -63,7 +63,7 @@ Python 3.12) занимает около 70–80 секунд; время зав
 | `test_git_auto_cleaner.py` | 24 | Авто-очистка auto-коммитов |
 | `test_health_check.py` | 27 | Health check: DNS fallback, диск, память, токен |
 | `test_github_handler.py` | 22 | GitHub API через фейковый клиент, rate limits, 409 conflicts, batch; настоящий клиент проверяется без запроса к api.github.com |
-| `test_xray_batch.py` | 21 | BatchRunner, shared xray, port allocation |
+| `test_xray_batch.py` | 30 | BatchRunner, shared xray, port allocation, бисекция poison-конфигов, сортировка progress-callback по latency, переиспользование executor, `socks5h://` и проверка статуса ответа |
 | `test_xray_compat_filter.py` | 105 | `filter_xray_compatible`: какие конфиги доходят до верификации; принятые и отклонённые имена транспортов, flow'ы, шифры, границы pbk/sid/pinSHA256 |
 | `test_telegram_proxy_scraper.py` | 21 | Извлечение MTProto и SOCKS5 из контента |
 | `test_proxy_monitor.py` | 19 | Мониторинг цепочек, stop-событие |

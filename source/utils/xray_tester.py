@@ -65,7 +65,16 @@ from utils.psutil_available import HAS_PSUTIL as PSUTIL_AVAILABLE
 from utils.psutil_available import psutil
 from utils.xray_batch import BatchRunner
 from utils.xray_compat import _xray_incompatible_reason, filter_xray_compatible
-from utils.xray_helpers import wait_for_port
+from utils.xray_helpers import (
+    allocate_ports,
+    cleanup_file,
+    create_output_file,
+    read_output_file,
+    snapshot_busy_tcp_ports,
+    wait_for_port,
+    wait_for_ports,
+)
+from utils.xray_helpers import validate_config_syntax as _validate_config_syntax
 from utils.xray_stream_settings import apply_tls_fragment
 
 # ── Xray error logging ──────────────────────────────────────────────
@@ -157,6 +166,7 @@ class XrayTester:
         self.xray_path: str | None = xray_path or self._find_xray()
         self._running_processes: list[subprocess.Popen] = []
         self._config_files: dict = {}  # Track config files for cleanup
+        self._output_files: dict[int, str] = {}  # Track captured xray output files
         self._process_lock = threading.Lock()
         self._port_counter = [self.BASE_PORT]
         self._port_lock = threading.Lock()
@@ -460,13 +470,11 @@ class XrayTester:
             "log": {"loglevel": "error", "access": "", "error": ""},
             "inbounds": [],
             "outbounds": [
-                {"tag": "direct", "protocol": "freedom"},
-                {"tag": "block", "protocol": "blackhole"},  # FIX: Required for proper routing
+                {"tag": "block", "protocol": "blackhole"},
             ],
             "routing": {"domainStrategy": "AsIs", "rules": []},
         }
         port_map = {}
-        used_ports = set()
         skipped_urls: list[tuple[str, str]] = []
 
         # Pre-filter URLs that would crash xray
@@ -475,43 +483,18 @@ class XrayTester:
             skipped_urls.extend((url, reason) for url, reason in xray_rejected)
 
         # Upper bound: don't allocate ports beyond OS ephemeral range.
-        # Ports above this threshold are randomly assigned by the OS for
-        # outgoing connections — a race between probe and xray bind().
         # Defaults: Linux 32768-60999, Windows 49152-65535.
-        if sys.platform == "win32":
-            port_limit = 49000
-        else:
-            port_limit = 32000
+        port_limit = 49000 if sys.platform == "win32" else 32000
+        busy_ports = snapshot_busy_tcp_ports()
+        next_port = base_port
 
-        for idx, url in enumerate(urls):
-            port = base_port + idx
-            # TCP-probe: skip if port is actually in use (handles TIME_WAIT
-            # and cross-chunk collisions in parallel batch mode).
-            # Uses bind() with SO_REUSEADDR because connect_ex() can't
-            # detect TIME_WAIT ports (ECONNREFUSED != free for bind).
-            max_probe_attempts = XRAY_PORT_MAX_ATTEMPTS
-            for attempt in range(max_probe_attempts):
-                if port in used_ports or port >= port_limit:
-                    port = base_port + idx + attempt + 1
-                    continue
-                try:
-                    # bind-probe: if we can bind, xray can bind.
-                    # NO SO_REUSEADDR — that would succeed on TIME_WAIT
-                    # ports, but xray doesn't set SO_REUSEADDR on its
-                    # inbounds, so xray would fail with EADDRINUSE.
-                    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                    sock.settimeout(0.1)
-                    sock.bind(("127.0.0.1", port))
-                    sock.close()
-                    break  # Port is free (we just claimed it)
-                except (OSError, OverflowError):
-                    port += 1
-                    continue
-            else:
-                # Exhausted probe attempts — skip this config
-                skipped_urls.append((url, f"No free port after {max_probe_attempts} probes"))
-                port = base_port + idx  # Reset for next URL
+        for url in urls:
+            allocated = allocate_ports(next_port, 1, port_limit, XRAY_PORT_MAX_ATTEMPTS, busy_ports)
+            if not allocated:
+                skipped_urls.append((url, "No free port below port limit"))
                 continue
+            port = allocated[0]
+            next_port = port + 1
 
             # PRE-VALIDATE: Skip obviously broken configs BEFORE parsing
             # Skip configs that commonly cause Xray to crash entire batch
@@ -568,7 +551,6 @@ class XrayTester:
             config["routing"]["rules"].append(rule)
 
             port_map[port] = url
-            used_ports.add(port)
 
         if skipped_urls:
             # Log first few skipped configs for debugging (verbose only in batch mode)
@@ -650,35 +632,40 @@ class XrayTester:
         except OSError:
             return None
 
-    def _launch_xray_process(self, config_path: str) -> subprocess.Popen:
-        """Launch Xray subprocess with config file."""
+    def _launch_xray_process(self, config_path: str, output_path: str) -> subprocess.Popen:
+        """Launch Xray with stdout/stderr redirected to a temp file.
+
+        Unread pipes fill at the OS pipe buffer limit and block a long-running
+        shared-xray process. A file absorbs warnings and crashes without a
+        deadlock and lets the startup-failure path read the captured output.
+        """
         if self.xray_path is None:
             # No binary was resolved: `_find_xray()` missed and no path was
             # passed. ValueError is handled by start_xray_instance, which
-            # removes the config file and reports this reason; Popen would
-            # otherwise fail with "expected str, bytes or os.PathLike object,
-            # not NoneType".
+            # removes the temp files and reports this reason.
             raise ValueError("Xray binary not found — cannot launch a test instance")
         cmd = [self.xray_path, "run", "-config", config_path]
+        kwargs: dict[str, Any] = {}
         if sys.platform == "win32":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        with open(output_path, "wb") as output:
             return subprocess.Popen(
                 cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                creationflags=subprocess.CREATE_NO_WINDOW,
+                stdout=output,
+                stderr=subprocess.STDOUT,
                 bufsize=1024 * 1024,
+                **kwargs,
             )
-        return subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            bufsize=1024 * 1024,
-        )
 
     def start_xray_instance(
-        self, config: dict, socks_port: int, verbose: bool = False
+        self,
+        config: dict,
+        socks_port: int,
+        verbose: bool = False,
+        startup_timeout: float | None = None,
+        extra_check_ports: list[int] | None = None,
     ) -> tuple[bool, subprocess.Popen | None, str]:
-        """Start Xray with single config and wait for port readiness."""
+        """Start Xray with a config and wait for the listening port(s)."""
         # Validate and serialize config
         try:
             config_json = json.dumps(config, separators=(",", ":"))
@@ -698,27 +685,32 @@ class XrayTester:
         config_file = self._write_xray_config_file(config_json)
         if config_file is None:
             return False, None, "Failed to write config file"
+        output_file = create_output_file()
+        if output_file is None:
+            self._cleanup_config_file(config_file)
+            return False, None, "Failed to create xray output file"
 
         try:
-            process = self._launch_xray_process(config_file)
+            process = self._launch_xray_process(config_file, output_file)
             # Short pause to let xray either bind the port or crash
             time.sleep(0.5)
 
             if process.poll() is not None:
-                stdout, stderr = process.communicate(timeout=2)
-                stderr_text = stderr.decode("utf-8", errors="ignore").strip() if stderr else ""
-                stdout_text = stdout.decode("utf-8", errors="ignore").strip() if stdout else ""
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=2)
+                stdout_text = ""
+                stderr_text = read_output_file(output_file).strip()
                 error_detail = (
                     stderr_text[:LOG_XRAY_ERROR_LENGTH]
                     if stderr_text
-                    else (
-                        stdout_text[:LOG_XRAY_ERROR_LENGTH]
-                        if stdout_text
-                        else "Xray exited immediately"
-                    )
+                    else "Xray exited immediately"
                 )
 
-                if self._is_xray_spam(error_detail):
+                is_config_failure = any(
+                    marker in error_detail.lower()
+                    for marker in ("failed to load config", "failed to build", "infra/conf")
+                )
+                if not is_config_failure and self._is_xray_spam(error_detail):
                     self._track_error("XRAY_RESOURCE")
                     error_detail = "Xray resource error (filtered)"
                 else:
@@ -732,24 +724,30 @@ class XrayTester:
                     config_snippet=config_json[:500],
                 )
 
-                # Cleanup config file on early exit
+                # Cleanup config and output files on early exit
                 self._cleanup_config_file(config_file)
+                cleanup_file(output_file)
                 return False, None, error_detail
 
-            if not self._wait_for_port(socks_port, timeout=XRAY_STARTUP_TIMEOUT):
+            effective_timeout = (
+                startup_timeout if startup_timeout is not None else XRAY_STARTUP_TIMEOUT
+            )
+            wait_ports = [socks_port, *(extra_check_ports or [])]
+            if len(wait_ports) == 1:
+                ready = self._wait_for_port(socks_port, timeout=effective_timeout)
+            else:
+                ready = wait_for_ports(wait_ports, timeout=effective_timeout)
+            if not ready:
                 process.terminate()
                 try:
-                    stdout, stderr = process.communicate(timeout=2)
+                    process.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    stdout, stderr = b"", b""
-                stderr_text = stderr.decode("utf-8", errors="ignore").strip() if stderr else ""
-                stdout_text = stdout.decode("utf-8", errors="ignore").strip() if stdout else ""
-                error_detail = (
-                    stderr_text[:2000]
-                    if stderr_text
-                    else (stdout_text[:2000] if stdout_text else "")
-                )
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        process.wait(timeout=2)
+                stdout_text = ""
+                stderr_text = read_output_file(output_file).strip()
+                error_detail = stderr_text[:2000] if stderr_text else ""
                 if error_detail:
                     log(f"Xray port error: {error_detail[:1000]}")
 
@@ -762,17 +760,20 @@ class XrayTester:
                 )
 
                 self._cleanup_config_file(config_file)
+                cleanup_file(output_file)
                 return False, None, error_detail or "Port not listening"
 
             with self._process_lock:
                 self._running_processes.append(process)
                 self._config_files[process.pid] = config_file
+                self._output_files[process.pid] = output_file
             default_registry.register(self, process)
 
             return True, process, ""
 
         except (OSError, ValueError, subprocess.TimeoutExpired) as e:
             self._cleanup_config_file(config_file)
+            cleanup_file(output_file)
             error_str = str(e)
             is_config_error = any(
                 [
@@ -797,6 +798,7 @@ class XrayTester:
         """Stop Xray process with guaranteed cleanup using ManagedProcess."""
         # Pull config_file for this process before stopping (need pid lookup)
         config_file = self._config_files.pop(process.pid, None)
+        output_file = self._output_files.pop(process.pid, None)
         mp = ManagedProcess(process, config_file=config_file)
         try:
             mp.stop(
@@ -809,6 +811,7 @@ class XrayTester:
             if PSUTIL_AVAILABLE:
                 with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied, OSError):
                     psutil.Process(process.pid).kill()
+        cleanup_file(output_file)
 
         with self._process_lock:
             if process in self._running_processes:
@@ -938,12 +941,18 @@ class XrayTester:
             self._error_stats.clear()
             self._error_samples.clear()
 
-    def _validate_response(self, test_url: str, body: str) -> bool:
-        """Validate response body is genuine, not a block/cache/error page."""
+    def validate_config_syntax(self, config: dict) -> tuple[bool, str]:
+        """Load a config with `xray run -test`; no listening sockets are opened."""
+        return _validate_config_syntax(self.xray_path, config)
+
+    def _validate_response(self, test_url: str, body: str, status_code: int | None = None) -> bool:
+        """Validate response status and body are genuine, not a block/error page."""
+        if status_code is not None and not (200 <= status_code < 400):
+            return False
         if "cdn-cgi/trace" in test_url:
             return "ip=" in body
         if "generate_204" in test_url:
-            return len(body.strip()) == 0
+            return status_code == 204 if status_code is not None else len(body.strip()) == 0
         return bool(body.strip())
 
     @staticmethod
@@ -989,6 +998,9 @@ class XrayTester:
             except (OSError, PermissionError) as e:
                 log(f"ERROR: Failed to delete config file: {e}")
         self._config_files.clear()
+        for output_file in list(self._output_files.values()):
+            cleanup_file(output_file)
+        self._output_files.clear()
 
         # Clear thread-local sessions to prevent memory leak
         if (

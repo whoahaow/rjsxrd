@@ -45,6 +45,7 @@ main.py                          # Точка входа, CLI, оркестра�
   │   ├── bypass_builder.py      #   Верификация bypass-конфигов
   │   ├── file_writer.py         #   Параллельная запись конфигов
   │   ├── xray_batch.py          #   BatchRunner — конкурентное тестирование + batch-режим (shared Xray, v2rayN-стиль)
+  │   ├── xray_batch_ops.py      #   Async ping-движок и изоляция poison URL
   │   ├── xray_compat.py         #   Отбраковка конфигов, которые xray не загрузит — до верификации
   │   ├── xray_helpers.py        #   Хэлперы Xray (wait_for_port)
   │   ├── xray_stream_settings.py    # Сборщики streamSettings (tls/reality/ws/grpc/httpupgrade/xhttp/finalmask)
@@ -75,7 +76,7 @@ main.py                          # Точка входа, CLI, оркестра�
   │   ├── benchmark_configs.py
   │   ├── test_telegram_proxies.py
   │   └── setup-vps.sh
-  └── tests/                     # 1558 тестов в 46 файлах
+  └── tests/                     # 1571 тестов в 46 файлах
 ```
 
 ## Пайплайн обработки

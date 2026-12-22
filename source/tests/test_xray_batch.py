@@ -267,8 +267,8 @@ class TestBatchSharedXray:
         assert len(failed) == 1
         assert failed[0][0] == "invalid-url"
 
-    def test_xray_startup_failure(self):
-        """When xray fails to start, all URLs in that chunk are marked failed."""
+    def test_xray_startup_failure_isolates_small_chunk(self):
+        """A small chunk falls back to per-URL isolation instead of dropping all."""
         runner, tester = self._make_tester_with_mocks()
 
         urls = ["vless://a@host.com", "vless://b@host.com"]
@@ -276,11 +276,14 @@ class TestBatchSharedXray:
 
         tester.create_multi_config.return_value = ({"inbounds": [{}]}, port_map)
         tester.start_xray_instance.return_value = (False, None, "Port in use")
+        runner.test_single_config = MagicMock(
+            side_effect=[(urls[0], True, 12.0, ""), (urls[1], False, 0.0, "dead")]
+        )
 
         result = runner._test_batch_shared_xray(urls)
 
-        assert len(result) == 2
-        assert all(not s for _, s, _ in result)
+        assert result[0] == (urls[0], True, 12.0)
+        assert result[1] == (urls[1], False, 0.0)
 
         # stop_xray should NOT be called (startup failed, nothing to stop)
         tester.stop_xray_process.assert_not_called()
@@ -299,6 +302,244 @@ class TestBatchSharedXray:
 
         # xray should NOT be started
         tester.start_xray_instance.assert_not_called()
+
+
+class TestBatchRecoveryAndProgress:
+    """Startup failures are salvaged and progress snapshots stay latency-sorted."""
+
+    def _make_runner(self):
+        return TestBatchSharedXray()._make_tester_with_mocks()
+
+    def test_poison_config_isolated_by_syntax_bisection(self):
+        runner, tester = self._make_runner()
+        urls = [f"vless://u{i}@host.com" for i in range(20)]
+        poison = urls[13]
+
+        def make_config(chunk_urls, base_port):
+            ports = {base_port + i: url for i, url in enumerate(chunk_urls)}
+            return {"inbounds": [{} for _ in ports], "outbounds": []}, ports
+
+        start_calls: list[int] = []
+
+        def start_side_effect(config, port, **kwargs):
+            start_calls.append(port)
+            if len(start_calls) == 1:
+                return False, None, "failed to load config: infra/conf"
+            return True, MagicMock(), ""
+
+        tester.create_multi_config.side_effect = make_config
+        tester.start_xray_instance.side_effect = start_side_effect
+        tester._url_to_outbound.side_effect = lambda url, tag: {"id": url}
+        tester.validate_config_syntax.side_effect = lambda config: (
+            (
+                False,
+                "failed to load config",
+            )
+            if any(o["id"] == poison for o in config["outbounds"])
+            else (True, "Configuration OK.")
+        )
+        runner._test_batch_concurrent = MagicMock(
+            side_effect=lambda port_map, timeout, concurrency, verbose: [
+                (url, True, float(i + 1)) for i, url in enumerate(port_map.values())
+            ]
+        )
+
+        with mock_patch("config.settings.XRAY_BATCH_STARTUP_DELAY_MS", 0):
+            result = runner._test_batch_shared_xray(urls, timeout=1.0)
+
+        assert len(result) == 20
+        assert [u for u, ok, _ in result if not ok] == [poison]
+        assert {u for u, ok, _ in result if ok} == set(urls) - {poison}
+        assert len(start_calls) == 2
+        assert any(
+            call.kwargs.get("category") == "batch_poison"
+            for call in tester._track_error.call_args_list
+        )
+
+    def test_non_schema_startup_failure_bisects_to_single_isolation(self):
+        runner, tester = self._make_runner()
+        urls = [f"vless://u{i}@host.com" for i in range(20)]
+        bad = urls[7]
+
+        def make_config(chunk_urls, base_port):
+            ports = {base_port + i: url for i, url in enumerate(chunk_urls)}
+            return {
+                "inbounds": [{} for _ in ports],
+                "outbounds": [],
+                "urls": list(chunk_urls),
+            }, ports
+
+        def start_side_effect(config, port, **kwargs):
+            if bad in config.get("urls", []):
+                return False, None, "Port in use"
+            return True, MagicMock(), ""
+
+        tester.create_multi_config.side_effect = make_config
+        tester.start_xray_instance.side_effect = start_side_effect
+        runner._test_batch_concurrent = MagicMock(
+            side_effect=lambda port_map, timeout, concurrency, verbose: [
+                (url, True, 20.0) for url in port_map.values()
+            ]
+        )
+        runner.test_single_config = MagicMock(
+            side_effect=lambda url, timeout, verbose: (
+                url,
+                url != bad,
+                0.0 if url == bad else 20.0,
+                "",
+            )
+        )
+
+        with mock_patch("config.settings.XRAY_BATCH_STARTUP_DELAY_MS", 0):
+            result = runner._test_batch_shared_xray(urls, timeout=1.0)
+
+        assert len(result) == 20
+        assert [u for u, ok, _ in result if not ok] == [bad]
+        assert len([u for u, ok, _ in result if ok]) == 19
+        assert any(
+            call.kwargs.get("category") == "batch_bisection"
+            for call in tester._track_error.call_args_list
+        )
+
+    def test_progress_callback_sorts_working_urls_by_latency(self):
+        runner, _tester = self._make_runner()
+        urls = ["vless://u0", "vless://u1", "vless://u2"]
+        latency = {urls[0]: 90.0, urls[1]: 10.0, urls[2]: 40.0}
+        runner._process_single_chunk = MagicMock(
+            side_effect=[
+                [(urls[0], True, 90.0), (urls[1], True, 10.0)],
+                [(urls[2], True, 40.0)],
+            ]
+        )
+        reported = []
+
+        with (
+            mock_patch("config.settings.XRAY_BATCH_SIZE", 2),
+            mock_patch("config.settings.XRAY_BATCH_STARTUP_DELAY_MS", 0),
+            mock_patch("utils.xray_batch.MAX_CONFIGS_PER_FILE", 1),
+            mock_patch("utils.xray_batch._tqdm_sync", MagicMock()),
+        ):
+            result = runner._test_batch_shared_xray(
+                urls,
+                timeout=1.0,
+                progress_callback=lambda items, count: reported.append(list(items)),
+            )
+
+        assert len(result) == 3
+        assert reported
+        for snapshot in reported:
+            assert snapshot == sorted(snapshot, key=lambda u: latency[u])
+        assert reported[-1] == [urls[1], urls[2], urls[0]]
+
+    def test_chunks_do_not_create_per_chunk_executors(self):
+        from utils.executor_cache import ExecutorCache
+
+        runner, _tester = self._make_runner()
+        urls = [f"vless://u{i}" for i in range(10)]
+        runner._process_single_chunk = MagicMock(
+            side_effect=lambda chunk, idx, *args: [(u, True, 1.0) for u in chunk]
+        )
+        before = set(ExecutorCache._executors)
+
+        with (
+            mock_patch("config.settings.XRAY_BATCH_SIZE", 1),
+            mock_patch("config.settings.XRAY_BATCH_STARTUP_DELAY_MS", 0),
+            mock_patch("utils.xray_batch._tqdm_sync", MagicMock()),
+        ):
+            runner._test_batch_shared_xray(urls, timeout=1.0)
+
+        new_names = set(ExecutorCache._executors) - before
+        assert not [name for name in new_names if name.startswith("batch_chunk_")]
+
+
+class TestBatchPingEngine:
+    """socks5h DNS, status-aware validation, and one shared fallback pool."""
+
+    def test_proxy_url_uses_remote_dns(self):
+        from utils.xray_batch_ops import proxy_url
+
+        assert proxy_url(12345) == "socks5h://127.0.0.1:12345"
+
+    def test_curl_ping_uses_socks5h_and_rejects_empty_502(self, monkeypatch):
+        import utils.xray_batch_ops as ops
+        from utils.xray_tester import XrayTester
+
+        captured = {}
+
+        class FakeResponse:
+            status_code = 502
+            text = ""
+
+        class FakeSession:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def get(self, url, **kwargs):
+                captured["proxy"] = kwargs.get("proxy")
+                return FakeResponse()
+
+        monkeypatch.setattr(ops, "CURL_CFFI_AVAILABLE", True)
+        monkeypatch.setattr(ops, "CurlSession", FakeSession)
+        tester = XrayTester.__new__(XrayTester)
+
+        ok, latency = ops.ping_through_proxy_curl(
+            2080,
+            5.0,
+            ["https://www.gstatic.com/generate_204"],
+            tester._validate_response,
+        )
+
+        assert ok is False
+        assert latency == 0.0
+        assert captured["proxy"] == "socks5h://127.0.0.1:2080"
+        assert tester._validate_response("https://www.gstatic.com/generate_204", "", 204)
+        assert not tester._validate_response("https://www.gstatic.com/generate_204", "", 502)
+
+    def test_fallback_ping_reuses_one_named_executor(self, monkeypatch):
+        import concurrent.futures
+
+        import utils.xray_batch_ops as ops
+
+        names = []
+
+        class FakeExecutor:
+            def submit(self, fn, *args, **kwargs):
+                future = concurrent.futures.Future()
+                future.set_result((args[1], True, 1.0))
+                return future
+
+        def fake_get(cls, name, max_workers=None):
+            names.append(name)
+            return FakeExecutor()
+
+        monkeypatch.setattr(ops, "CURL_CFFI_AVAILABLE", False)
+        monkeypatch.setattr(ops.ExecutorCache, "get", classmethod(fake_get))
+
+        results = ops.ping_ports({1: "a", 2: "b"}, 1.0, 2, ["u"], lambda *args: True)
+
+        assert len(results) == 2
+        assert names == ["xray_batch_ping"]
+        assert not [name for name in names if name.startswith("batch_chunk_")]
+
+    def test_async_ping_engine_runs_every_port(self, monkeypatch):
+        import utils.xray_batch_ops as ops
+
+        seen = []
+
+        async def fake_ping(port, timeout, test_urls, validate, verbose=False):
+            seen.append(port)
+            return port == 1, 5.0
+
+        monkeypatch.setattr(ops, "CURL_CFFI_AVAILABLE", True)
+        monkeypatch.setattr(ops, "ping_through_proxy_async", fake_ping)
+
+        results = ops.ping_ports({1: "a", 2: "b"}, 1.0, 1, ["u"], lambda *args: True)
+
+        assert set(seen) == {1, 2}
+        assert {(url, ok) for url, ok, _ in results} == {("a", True), ("b", False)}
 
 
 class TestBatchSettings:
@@ -333,6 +574,12 @@ class TestBatchSettings:
         from config.settings import XRAY_BATCH_PORT_RANGE_SIZE
 
         assert 100 <= XRAY_BATCH_PORT_RANGE_SIZE <= 5000
+
+    def test_xray_batch_ping_concurrency_within_bounds(self):
+        """XRAY_BATCH_PING_CONCURRENCY is validated within [10, 1000]."""
+        from config.settings import XRAY_BATCH_PING_CONCURRENCY
+
+        assert 10 <= XRAY_BATCH_PING_CONCURRENCY <= 1000
 
     def test_batch_mode_override_default_none(self):
         """BATCH_MODE_OVERRIDE defaults to None."""

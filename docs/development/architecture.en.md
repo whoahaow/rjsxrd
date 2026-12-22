@@ -45,6 +45,7 @@ main.py                          # Entry point, CLI, orchestration
   │   ├── bypass_builder.py      #   Bypass config verification
   │   ├── file_writer.py         #   Parallel config writing
   │   ├── xray_batch.py          #   BatchRunner — concurrent testing + batch mode (shared Xray, v2rayN-style)
+  │   ├── xray_batch_ops.py      #   Async ping engine and poison isolation
   │   ├── xray_compat.py         #   Configs xray cannot load, refused before verification
   │   ├── xray_helpers.py        #   Xray helpers (wait_for_port)
   │   ├── xray_stream_settings.py    # streamSettings builders (tls/reality/ws/grpc/httpupgrade/xhttp/finalmask)
@@ -75,7 +76,7 @@ main.py                          # Entry point, CLI, orchestration
   │   ├── benchmark_configs.py
   │   ├── test_telegram_proxies.py
   │   └── setup-vps.sh
-  └── tests/                     # 1558 tests in 46 files
+  └── tests/                     # 1571 tests in 46 files
 ```
 
 ## Processing pipeline

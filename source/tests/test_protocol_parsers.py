@@ -359,6 +359,8 @@ class TestXrayProtocolParsers:
         config, port_map = tester.create_multi_config(urls, base_port=25000)
 
         assert config is not None
+        assert config["outbounds"][0] == {"tag": "block", "protocol": "blackhole"}
+        assert all(outbound["protocol"] != "freedom" for outbound in config["outbounds"])
         assert set(port_map.values()) == set(urls)
         by_protocol = {
             outbound["protocol"]: outbound["settings"]

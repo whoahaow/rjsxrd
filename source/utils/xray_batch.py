@@ -14,23 +14,30 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-import requests
-
 from config.settings import (
     MAX_CONFIGS_PER_FILE,
     XRAY_BASE_PORT,
     XRAY_BATCH_PORT_RANGE_SIZE,
     XRAY_STARTUP_TIMEOUT,
 )
-from utils.curl_import import CURL_CFFI_AVAILABLE, AsyncSession, CurlSession
 from utils.executor_cache import ExecutorCache
 from utils.logger import log
 from utils.progress import get_async_pbar
 from utils.progress import get_sync_pbar as _tqdm_sync
 from utils.smart_eta import SmartETA
+from utils.xray_batch_ops import (
+    chunk_timeout_ceiling,
+    partition_poison_urls,
+    ping_ports,
+    ping_through_proxy_async,
+    ping_through_proxy_curl,
+    ping_through_proxy_requests,
+)
 
 if TYPE_CHECKING:  # runtime import would be circular: xray_tester imports BatchRunner
     from utils.xray_tester import XrayTester
+
+_BISECT_FALLBACK_SIZE = 8
 
 
 class BatchRunner:
@@ -147,15 +154,30 @@ class BatchRunner:
         tested_urls = set(port_map.values())
         failed_results = [(url, False, 0.0) for url in chunk_urls if url not in tested_urls]
 
-        # Start xray — poll the first allocated port
+        # Start xray — poll the first and last allocated inbound ports
         first_port = min(port_map.keys())
-        success, process, error = self.tester.start_xray_instance(config, first_port)
+        last_port = max(port_map.keys())
+        startup_timeout = max(XRAY_STARTUP_TIMEOUT, 3.0 + len(port_map) / 150.0)
+        success, process, error = self.tester.start_xray_instance(
+            config,
+            first_port,
+            startup_timeout=startup_timeout,
+            extra_check_ports=[last_port] if last_port != first_port else None,
+        )
         # Same contract as the single-config path above.
         if not success or process is None:
             log(
                 f"Chunk {chunk_idx + 1}: xray failed to start on port {first_port}: {error or 'unknown'}"
             )
-            return failed_results + [(url, False, 0.0) for _port, url in port_map.items()]
+            return self._recover_failed_start(
+                chunk_urls,
+                chunk_idx,
+                timeout,
+                concurrency,
+                verbose,
+                startup_delay,
+                error or "",
+            )
 
         # Wait for port binding (port poll in start_xray_instance already waited,
         # this extra delay ensures all inbounds are registered in xray's event loop)
@@ -164,16 +186,101 @@ class BatchRunner:
 
         try:
             chunk_workers = min(concurrency, max(len(port_map), 1))
-            chunk_results = self._test_batch_concurrent(
-                port_map,
-                timeout,
-                chunk_workers,
-                verbose,
-                executor_name=f"batch_chunk_{chunk_idx}",
-            )
+            chunk_results = self._test_batch_concurrent(port_map, timeout, chunk_workers, verbose)
             return failed_results + chunk_results
         finally:
             self.tester.stop_xray_process(process)
+
+    @staticmethod
+    def _looks_like_config_error(error: str) -> bool:
+        text = error.lower()
+        if not text:
+            return False
+        if (
+            "port in use" in text
+            or "address already in use" in text
+            or "port not listening" in text
+        ):
+            return False
+        return any(
+            marker in text
+            for marker in (
+                "failed to load config",
+                "failed to build",
+                "invalid config",
+                "config_rejected",
+                "config rejected",
+                "infra/conf",
+                "unsupported",
+                "removed feature",
+            )
+        )
+
+    def _isolate_poison_urls(self, chunk_urls: list[str]) -> list[str]:
+        if not self.tester.xray_path:
+            return []
+        candidates = []
+        for idx, url in enumerate(chunk_urls):
+            outbound = self.tester._url_to_outbound(url, f"proxy{idx}")
+            if not outbound:
+                continue
+            self.tester._apply_fragment(outbound)
+            candidates.append((url, outbound))
+        try:
+            return partition_poison_urls(candidates, self.tester.validate_config_syntax)
+        except (OSError, ValueError, TypeError, RuntimeError) as e:
+            log(f"Syntax isolation skipped: {type(e).__name__}: {str(e)[:100]}")
+            return []
+
+    def _recover_failed_start(
+        self,
+        chunk_urls: list[str],
+        chunk_idx: int,
+        timeout: float,
+        concurrency: int,
+        verbose: bool,
+        startup_delay: float,
+        error: str,
+    ) -> list[tuple[str, bool, float]]:
+        """Salvage a chunk whose shared xray failed to start.
+
+        Small slices isolate each URL with the single-config path. Larger
+        chunks use ``xray run -test`` to find schema-poison URLs in O(log N)
+        validations, then bisect recursively or fall back to per-URL tests.
+        """
+        if len(chunk_urls) <= _BISECT_FALLBACK_SIZE:
+            results = []
+            for url in chunk_urls:
+                tested_url, ok, latency, _err = self.test_single_config(url, timeout, verbose)
+                results.append((tested_url, ok, latency))
+            return results
+
+        poison = (
+            self._isolate_poison_urls(chunk_urls) if self._looks_like_config_error(error) else []
+        )
+        if poison:
+            self.tester._track_error(
+                f"Batch poison isolated: {len(poison)} config(s)", category="batch_poison"
+            )
+            failed = [(url, False, 0.0) for url in poison]
+            healthy = [url for url in chunk_urls if url not in set(poison)]
+            if healthy:
+                return failed + self._process_single_chunk(
+                    healthy, chunk_idx, timeout, concurrency, verbose, startup_delay
+                )
+            return failed
+
+        self.tester._track_error(
+            f"Batch startup bisection: {error[:120]}", category="batch_bisection"
+        )
+        mid = len(chunk_urls) // 2
+        left = self._process_single_chunk(
+            chunk_urls[:mid], chunk_idx, timeout, concurrency, verbose, startup_delay
+        )
+        right = self._process_single_chunk(
+            chunk_urls[mid:], chunk_idx, timeout, concurrency, verbose, startup_delay
+        )
+        return left + right
 
     def _test_batch_shared_xray(
         self,
@@ -183,28 +290,21 @@ class BatchRunner:
         verbose: bool = False,
         progress_callback: Callable | None = None,
     ) -> list[tuple[str, bool, float]]:
-        """Batch mode: parallel chunks with shared xray per chunk (v2rayN-style).
+        """Batch mode: shared xray per chunk (v2rayN-style).
 
-        Chunks profiles by XRAY_BATCH_SIZE. Runs up to XRAY_BATCH_PROCESSES
-        chunks IN PARALLEL via ThreadPoolExecutor. Each chunk:
-          - Builds ONE xray config with N SOCKS inbounds
-          - Starts ONE xray, waits for port binding
-          - Tests all profiles concurrently through their assigned SOCKS ports
-          - Kills the xray
-
-        Parallel chunks drastically reduce total time vs sequential:
-        - 1000 configs, batch_size=100, processes=10 → 10 chunks in parallel
-        - Each chunk takes ~2.5s (200ms startup + 2s ping)
-        - Total time: ~2.5s (not 25s sequential!)
-        - RAM: 10 xrays × 50MB = 500MB peak
+        Chunks profiles by XRAY_BATCH_SIZE. Each chunk builds ONE xray config
+        with N SOCKS inbounds, starts ONE xray, tests all profiles concurrently
+        through their socks5h ports, and kills the xray. With
+        XRAY_BATCH_PROCESSES=1 (the v2rayN design) chunks run sequentially; a
+        larger value uses a small process pool with a scaled chunk ceiling.
 
         Returns:
-            List of (url, success, latency) sorted by latency (working first).
+            List of (url, success, latency): working first sorted by latency,
+            followed by failed entries for every tested URL.
         """
         from config.settings import (
-            ASYNC_CONCURRENCY_LINUX,
-            ASYNC_CONCURRENCY_WIN32,
             VALIDATION_HTTP_TIMEOUT,
+            XRAY_BATCH_PING_CONCURRENCY,
             XRAY_BATCH_PROCESSES,
             XRAY_BATCH_SIZE,
             XRAY_BATCH_STARTUP_DELAY_MS,
@@ -214,27 +314,19 @@ class BatchRunner:
             return []
 
         default_timeout = timeout or VALIDATION_HTTP_TIMEOUT
-        if concurrency is None:
-            from utils.system_specs import get_specs
-
-            specs = get_specs()
-            concurrency = specs.safe_xray_workers()
-
-        if sys.platform == "win32":
-            concurrency = min(concurrency, ASYNC_CONCURRENCY_WIN32)
-        else:
-            concurrency = min(concurrency, ASYNC_CONCURRENCY_LINUX)
-
+        ping_concurrency = (
+            XRAY_BATCH_PING_CONCURRENCY
+            if concurrency is None
+            else max(10, min(int(concurrency), 1000))
+        )
         batch_size = XRAY_BATCH_SIZE
         max_processes = XRAY_BATCH_PROCESSES
         startup_delay = XRAY_BATCH_STARTUP_DELAY_MS / 1000.0
-        # Divide global concurrency fairly among parallel chunks
-        per_chunk_concurrency = max(10, concurrency // max_processes)
+        per_chunk_concurrency = ping_concurrency
 
         log(
-            f"Batch mode (parallel): {len(urls)} configs, "
-            f"batch_size={batch_size}, processes={max_processes}, "
-            f"per_chunk_concurrency={per_chunk_concurrency}, "
+            f"Batch mode: {len(urls)} configs, batch_size={batch_size}, "
+            f"processes={max_processes}, ping_concurrency={per_chunk_concurrency}, "
             f"startup_delay={startup_delay}s, timeout={default_timeout}s"
         )
 
@@ -242,7 +334,7 @@ class BatchRunner:
         chunks = [urls[i : i + batch_size] for i in range(0, len(urls), batch_size)]
         num_chunks = len(chunks)
 
-        log(f"Split into {num_chunks} chunk(s), processing up to {max_processes} in parallel")
+        log(f"Split into {num_chunks} chunk(s), processes={max_processes}")
 
         all_results: list[tuple[str, bool, float]] = []
         results_lock = threading.Lock()
@@ -265,56 +357,80 @@ class BatchRunner:
             leave=True,
         )
 
-        def _run_chunk(chunk_urls: list[str], chunk_idx: int) -> list[tuple[str, bool, float]]:
-            """Wrapper that processes a chunk and updates shared progress state."""
-            chunk_results = self._process_single_chunk(
-                chunk_urls,
-                chunk_idx,
-                default_timeout,
-                per_chunk_concurrency,
-                verbose,
-                startup_delay,
-            )
-
+        def _record_chunk(
+            chunk_urls: list[str], chunk_results: list[tuple[str, bool, float]]
+        ) -> None:
             with results_lock:
                 all_results.extend(chunk_results)
                 for _url, success, _latency in chunk_results:
-                    if success:
-                        working_count[0] += 1
-                        if progress_callback:
-                            wc = working_count[0]
-                            if wc // MAX_CONFIGS_PER_FILE > last_callback_file[0]:
-                                last_callback_file[0] = wc // MAX_CONFIGS_PER_FILE
-                                sorted_working = [
-                                    u
-                                    for u, _s, _l in sorted(
-                                        [(u, s, lat) for u, s, lat in all_results if s],
-                                        key=lambda x: x[1],
-                                    )
-                                ]
-                                progress_callback(sorted_working, len(all_results))
-
-                # Update progress bar
+                    if not success:
+                        continue
+                    working_count[0] += 1
+                    if progress_callback:
+                        wc = working_count[0]
+                        if wc // MAX_CONFIGS_PER_FILE > last_callback_file[0]:
+                            last_callback_file[0] = wc // MAX_CONFIGS_PER_FILE
+                            sorted_working = [
+                                u
+                                for u, _s, _l in sorted(
+                                    [r for r in all_results if r[1]], key=lambda x: x[2]
+                                )
+                            ]
+                            progress_callback(sorted_working, len(all_results))
                 wc = working_count[0]
                 done = len(all_results)
                 pbar.set_description(f"Testing | Working: {wc}/{done} ({wc / done * 100:.1f}%)")
                 pbar.update(len(chunk_urls))
 
-            return chunk_results
-
-        # Process chunks in parallel using ThreadPoolExecutor
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max_processes) as executor:
-            future_to_idx = {
-                executor.submit(_run_chunk, chunks[i], i): i for i in range(num_chunks)
-            }
-            for future in concurrent.futures.as_completed(future_to_idx):
-                idx = future_to_idx[future]
+        if max_processes == 1:
+            for idx, chunk in enumerate(chunks):
                 try:
-                    future.result(timeout=default_timeout + 30)
-                except concurrent.futures.TimeoutError:
-                    log(f"Chunk {idx + 1}: timed out")
+                    chunk_results = self._process_single_chunk(
+                        chunk, idx, default_timeout, per_chunk_concurrency, verbose, startup_delay
+                    )
                 except Exception as e:
+                    self.tester._track_error(f"Chunk {idx + 1} failed: {e}", category="batch_error")
                     log(f"Chunk {idx + 1}: failed: {e}")
+                    chunk_results = [(url, False, 0.0) for url in chunk]
+                _record_chunk(chunk, chunk_results)
+        else:
+            ceiling = chunk_timeout_ceiling(
+                XRAY_STARTUP_TIMEOUT,
+                batch_size,
+                per_chunk_concurrency,
+                default_timeout,
+                len(self.tester.TEST_URLS),
+            )
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_processes) as executor:
+                future_to_chunk = {
+                    executor.submit(
+                        self._process_single_chunk,
+                        chunks[i],
+                        i,
+                        default_timeout,
+                        per_chunk_concurrency,
+                        verbose,
+                        startup_delay,
+                    ): (chunks[i], i)
+                    for i in range(num_chunks)
+                }
+                for future in concurrent.futures.as_completed(future_to_chunk):
+                    chunk_urls, idx = future_to_chunk[future]
+                    try:
+                        chunk_results = future.result(timeout=ceiling)
+                    except concurrent.futures.TimeoutError:
+                        self.tester._track_error(
+                            f"Chunk {idx + 1} timed out", category="batch_timeout"
+                        )
+                        log(f"Chunk {idx + 1}: timed out after {ceiling:.1f}s")
+                        chunk_results = [(url, False, 0.0) for url in chunk_urls]
+                    except Exception as e:
+                        self.tester._track_error(
+                            f"Chunk {idx + 1} failed: {e}", category="batch_error"
+                        )
+                        log(f"Chunk {idx + 1}: failed: {e}")
+                        chunk_results = [(url, False, 0.0) for url in chunk_urls]
+                    _record_chunk(chunk_urls, chunk_results)
 
         pbar.close()
 
@@ -330,7 +446,7 @@ class BatchRunner:
         success_rate = len(working) / len(urls) * 100 if urls else 0
         log(
             f"Batch mode complete: {len(working)}/{len(urls)} working "
-            f"({success_rate:.1f}%) across {num_chunks} parallel chunk(s)"
+            f"({success_rate:.1f}%) across {num_chunks} chunk(s)"
         )
         self.tester._print_error_summary()
 
@@ -630,110 +746,32 @@ class BatchRunner:
     def _http_ping_through_proxy(
         self, socks_port: int, timeout: float, verbose: bool = False
     ) -> tuple[bool, float]:
-        """HTTP request through proxy using curl_cffi."""
-        if CURL_CFFI_AVAILABLE:
-            return self._http_ping_through_proxy_curl(socks_port, timeout, verbose)
-        return self._http_ping_through_proxy_requests(socks_port, timeout, verbose)
+        """HTTP request through proxy using curl_cffi (requests fallback)."""
+        return self._http_ping_through_proxy_curl(socks_port, timeout, verbose)
 
     def _http_ping_through_proxy_curl(
         self, socks_port: int, timeout: float, verbose: bool = False
     ) -> tuple[bool, float]:
-        """HTTP request through proxy using curl_cffi (sync Session)."""
-        proxy_url = f"socks://127.0.0.1:{socks_port}"
-
-        for test_url in self.tester.TEST_URLS:
-            try:
-                start = time.perf_counter()
-                with CurlSession() as session:
-                    response = session.get(
-                        test_url,
-                        proxy=proxy_url,
-                        timeout=timeout,
-                        allow_redirects=True,
-                    )
-                    latency = (time.perf_counter() - start) * 1000
-                    if self.tester._validate_response(test_url, response.text):
-                        if verbose:
-                            log(f"Port {socks_port}: OK via {test_url[:40]} in {latency:.0f}ms")
-                        return True, latency
-                    break
-            except (requests.RequestException, OSError, ValueError) as e:
-                if verbose:
-                    log(f"HTTP attempt failed: {type(e).__name__}: {str(e)[:80]}")
-
-        if verbose:
-            log(f"Port {socks_port}: All test URLs failed")
-        return False, 0.0
+        """HTTP request through proxy using curl_cffi (single Session)."""
+        return ping_through_proxy_curl(
+            socks_port, timeout, self.tester.TEST_URLS, self.tester._validate_response, verbose
+        )
 
     def _http_ping_through_proxy_requests(
         self, socks_port: int, timeout: float, verbose: bool = False
     ) -> tuple[bool, float]:
         """HTTP request through proxy using requests with socks5h:// (remote DNS)."""
-        session = self.tester._get_session()
-        proxies = {
-            "http": f"socks5h://127.0.0.1:{socks_port}",
-            "https": f"socks5h://127.0.0.1:{socks_port}",
-        }
-
-        for test_url in self.tester.TEST_URLS:
-            try:
-                start = time.perf_counter()
-                response = session.get(
-                    test_url,
-                    proxies=proxies,
-                    timeout=(min(10.0, timeout), timeout),
-                    allow_redirects=True,
-                )
-                latency = (time.perf_counter() - start) * 1000
-                if self.tester._validate_response(test_url, response.text):
-                    if verbose:
-                        log(f"Port {socks_port}: OK via {test_url[:40]} in {latency:.0f}ms")
-                    return True, latency
-                break
-            except (requests.RequestException, OSError, ValueError) as e:
-                if verbose:
-                    log(
-                        f"Port {socks_port}: {test_url[:40]} failed - {type(e).__name__}: {str(e)[:80]}"
-                    )
-
-        if verbose:
-            log(f"Port {socks_port}: All test URLs failed")
-        return False, 0.0
+        return ping_through_proxy_requests(
+            socks_port, timeout, self.tester.TEST_URLS, self.tester._validate_response, verbose
+        )
 
     async def _http_ping_through_proxy_async(
         self, socks_port: int, timeout: float, verbose: bool = False
     ) -> tuple[bool, float]:
         """Native curl_cffi async HTTP test through SOCKS5 proxy."""
-        if not CURL_CFFI_AVAILABLE:
-            return self._http_ping_through_proxy(socks_port, timeout, verbose)
-
-        proxy_url = f"socks://127.0.0.1:{socks_port}"
-
-        for test_url in self.tester.TEST_URLS:
-            try:
-                async with AsyncSession(
-                    impersonate="chrome124",
-                    trust_env=False,
-                ) as session:
-                    start = time.perf_counter()
-                    response = await session.get(
-                        test_url,
-                        proxy=proxy_url,
-                        timeout=timeout,
-                        allow_redirects=True,
-                    )
-                    latency = (time.perf_counter() - start) * 1000
-                    if self.tester._validate_response(test_url, response.text):
-                        if verbose:
-                            log(f"Port {socks_port}: OK via {test_url[:40]} in {latency:.0f}ms")
-                        return True, latency
-                    break
-            except (TimeoutError, Exception):
-                pass
-
-        if verbose:
-            log(f"Port {socks_port}: All test URLs failed")
-        return False, 0.0
+        return await ping_through_proxy_async(
+            socks_port, timeout, self.tester.TEST_URLS, self.tester._validate_response, verbose
+        )
 
     # ── Sync batch internals ────────────────────────────────────────
 
@@ -901,52 +939,13 @@ class BatchRunner:
         verbose: bool = False,
         executor_name: str | None = None,
     ) -> list[tuple[str, bool, float]]:
-        """Test all configs in batch concurrently through different ports.
-
-        Args:
-            executor_name: Unique name for ExecutorCache to avoid cross-caller
-                contention on the same thread pool. Each parallel chunk should
-                use its own name (e.g. 'batch_chunk_0', 'batch_chunk_1').
-        """
-        results = []
-        failed_ports = []
-
-        def test_port(port: int) -> tuple[str, bool, float]:
-            url = port_map[port]
-            try:
-                tested, latency = self.test_through_socks(port, timeout, verbose=False)
-                if not tested:
-                    failed_ports.append(port)
-                return (url, tested, latency)
-            except (OSError, RuntimeError, ValueError) as e:
-                if verbose:
-                    log(
-                        f"Port {port} ({url[:60]}...) exception: {type(e).__name__}: {str(e)[:100]}"
-                    )
-                failed_ports.append(port)
-                return (url, False, 0.0)
-
-        exec_name = executor_name or "xray_test"
-        executor = ExecutorCache.get(exec_name, max_workers=concurrency)
-        futures = {executor.submit(test_port, port): port for port in port_map}
-        for future in concurrent.futures.as_completed(futures):
-            try:
-                result = future.result(timeout=timeout + 5)
-                results.append(result)
-            except concurrent.futures.TimeoutError:
-                port = futures[future]
-                if verbose:
-                    log(f"Port {port} test timed out after {timeout + 5}s")
-                results.append((port_map[port], False, 0.0))
-            except (RuntimeError, OSError, ValueError) as e:
-                port = futures[future]
-                if verbose:
-                    log(f"Port {port} future exception: {type(e).__name__}: {str(e)[:100]}")
-                results.append((port_map[port], False, 0.0))
-
-        if verbose and failed_ports:
-            log(
-                f"Batch testing complete: {len(results) - len(failed_ports)}/{len(results)} passed, {len(failed_ports)} failed"
-            )
-
-        return results
+        """Ping every port concurrently; ``executor_name`` kept for compatibility."""
+        del executor_name
+        return ping_ports(
+            port_map,
+            timeout,
+            concurrency,
+            self.tester.TEST_URLS,
+            self.tester._validate_response,
+            verbose,
+        )

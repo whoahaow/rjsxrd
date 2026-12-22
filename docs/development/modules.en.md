@@ -248,8 +248,21 @@ Moved out of `xray_tester.py`. Orchestrates concurrent config testing:
 - `test_single_config()` — single config with retry and parsing
 - `_run_single_config_test()` — extracted test loop with progress tracking (extracted from an inner closure)
 - `_test_batch_single()` — sync fallback via ThreadPoolExecutor
+- `_test_batch_shared_xray()` — chunks by `XRAY_BATCH_SIZE`, sequential when `XRAY_BATCH_PROCESSES=1`, otherwise a pool; returns `working + failed`
+- `_process_single_chunk()` — one shared Xray per chunk, first/last inbound readiness, async ping via `xray_batch_ops.ping_ports()`
+- `_recover_failed_start()` — bisects a failed chunk: `xray run -test` isolates poison URLs and small slices fall back to single-config isolation
 
 Owns ETA tracking, progress bars, and result aggregation.
+
+## xray_batch_ops.py — async ping and poison isolation
+
+Extracted from `xray_batch.py` so that file stays within its module-size budget.
+
+- `ping_ports()` — async engine backed by `curl_cffi.AsyncSession` and a semaphore; falls back to one shared `ExecutorCache` pool named `xray_batch_ping`
+- `proxy_url()` — `socks5h://127.0.0.1:{port}` so DNS resolves through the proxy
+- `ping_through_proxy_*()` — sync/async HTTP ping with status and body validation
+- `partition_poison_urls()` — recursive search for outbounds that make `xray run -test` reject a config
+- `chunk_timeout_ceiling()` — scaled upper bound for a chunk's wall time
 
 ## xray_compat.py — configs xray cannot load
 

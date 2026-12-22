@@ -470,10 +470,13 @@ if XRAY_BATCH_MODE not in ("single", "batch"):
     XRAY_BATCH_MODE = "single"
 
 # Max configs per shared xray instance (inbounds per config).
-# v2rayN uses 1000 for curated subscriptions — same default here.
-# If a batch xray crashes (bad config), _process_single_chunk falls
-# back to single-mode per-config testing for that chunk.
-XRAY_BATCH_SIZE = _validate_int_env("XRAY_BATCH_SIZE", 1000, 50, 2000)
+# 200 keeps a 1 GB VPS responsive; desktop runs can raise it (v2rayN uses 1000
+# for curated subscriptions). Failed chunks are bisected, not dropped.
+XRAY_BATCH_SIZE = _validate_int_env("XRAY_BATCH_SIZE", 200, 50, 2000)
+
+# Concurrent HTTP pings inside one shared-xray chunk. Sized for lightweight
+# async HTTP requests rather than 50 MB xray processes.
+XRAY_BATCH_PING_CONCURRENCY = _validate_int_env("XRAY_BATCH_PING_CONCURRENCY", 200, 10, 1000)
 
 # Max concurrent xray processes in batch mode. Set to 1 to match v2rayN
 # exactly — one xray at a time, sequential batches. No port races.

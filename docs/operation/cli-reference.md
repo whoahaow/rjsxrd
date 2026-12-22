@@ -116,7 +116,8 @@ python main.py --dry-run --no-proxy-check --verbose
 | `VALIDATION_TCP_TIMEOUT` | 3 | Таймаут TCP-соединения (с) |
 | `VALIDATION_HTTP_TIMEOUT` | 5 | Таймаут HTTP-запроса (с) |
 | `XRAY_BATCH_MODE` | single | Режим тестирования: single или batch |
-| `XRAY_BATCH_SIZE` | 1000 | Конфигов на один Xray в batch-режиме (50-2000) |
+| `XRAY_BATCH_SIZE` | 200 | Конфигов на один Xray в batch-режиме (50-2000) |
 | `XRAY_BATCH_PROCESSES` | 1 | Параллельных Xray процессов в batch-режиме |
+| `XRAY_BATCH_PING_CONCURRENCY` | 200 | Асинхронных ping-запросов внутри chunk (10-1000) |
 | `XRAY_BATCH_STARTUP_DELAY_MS` | 1000 | Задержка перед пингом после старта Xray (мс) |
 | `XRAY_BATCH_PORT_RANGE_SIZE` | 2000 | Диапазон портов на chunk в batch-режиме |

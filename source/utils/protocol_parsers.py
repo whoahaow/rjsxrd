@@ -107,24 +107,20 @@ def parse_vless_to_outbound(url: str, tag: str = "proxy") -> dict | None:
         if stream is None:
             return None
 
+        settings: dict[str, Any] = {
+            "address": hostname,
+            "port": port,
+            "id": uuid,
+            "encryption": params.get("encryption", ["none"])[0] or "none",
+        }
+        flow = params.get("flow", [""])[0]
+        if flow:
+            settings["flow"] = flow
+
         return {
             "tag": tag,
             "protocol": "vless",
-            "settings": {
-                "vnext": [
-                    {
-                        "address": hostname,
-                        "port": port,
-                        "users": [
-                            {
-                                "id": uuid,
-                                "encryption": params.get("encryption", ["none"])[0],
-                                "flow": params.get("flow", [""])[0],
-                            }
-                        ],
-                    }
-                ]
-            },
+            "settings": settings,
             "streamSettings": stream,
         }
     except (
@@ -221,19 +217,10 @@ def parse_vmess_to_outbound(url: str, tag: str = "proxy") -> dict | None:
             "tag": tag,
             "protocol": "vmess",
             "settings": {
-                "vnext": [
-                    {
-                        "address": str(data.get("add", "")),
-                        "port": int(data.get("port", 443)),
-                        "users": [
-                            {
-                                "id": str(data.get("id", "")),
-                                "alterId": int(data.get("aid", 0)),
-                                "security": data.get("scy", "auto"),
-                            }
-                        ],
-                    }
-                ]
+                "address": str(data.get("add", "")),
+                "port": int(data.get("port", 443)),
+                "id": str(data.get("id", "")),
+                "security": data.get("scy", "auto"),
             },
             "streamSettings": stream_settings,
         }
@@ -269,7 +256,7 @@ def parse_trojan_to_outbound(url: str, tag: str = "proxy") -> dict | None:
         return {
             "tag": tag,
             "protocol": "trojan",
-            "settings": {"servers": [{"address": hostname, "port": port, "password": password}]},
+            "settings": {"address": hostname, "port": port, "password": password},
             "streamSettings": stream,
         }
     except (
@@ -462,14 +449,10 @@ def parse_shadowsocks_to_outbound(url: str, tag: str = "proxy") -> dict | None:
             "tag": tag,
             "protocol": "shadowsocks",
             "settings": {
-                "servers": [
-                    {
-                        "address": str(hostname),
-                        "port": int(port),
-                        "password": str(password),
-                        "method": str(method),
-                    }
-                ]
+                "address": str(hostname),
+                "port": int(port),
+                "method": str(method),
+                "password": str(password),
             },
             "streamSettings": stream_settings,
         }
@@ -640,9 +623,10 @@ def parse_ssr_to_outbound(url: str, tag: str = "proxy") -> dict | None:
             "tag": tag,
             "protocol": "shadowsocks",
             "settings": {
-                "servers": [
-                    {"address": hostname, "port": port, "password": password, "method": method}
-                ]
+                "address": hostname,
+                "port": port,
+                "method": method,
+                "password": password,
             },
             "streamSettings": {"network": "tcp", "security": "none"},
         }

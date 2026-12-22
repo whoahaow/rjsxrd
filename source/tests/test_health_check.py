@@ -222,13 +222,13 @@ class TestCheckXrayVersion:
     def test_a_newer_binary_is_named_against_the_rules(self, monkeypatch):
         from utils.xray_compat import RULES_VERIFIED_AGAINST
 
-        self._stub_probe(monkeypatch, "v26.9.9")
+        self._stub_probe(monkeypatch, "v26.99.0")
         with patch("utils.health_check.log") as logged:
-            assert check_xray_version("/nonexistent/xray") == "v26.9.9"
+            assert check_xray_version("/nonexistent/xray") == "v26.99.0"
 
         warning = [c.args[0] for c in logged.call_args_list if c.args[0].startswith("WARNING")]
         assert len(warning) == 1, warning
-        assert "v26.9.9" in warning[0] and RULES_VERIFIED_AGAINST in warning[0]
+        assert "v26.99.0" in warning[0] and RULES_VERIFIED_AGAINST in warning[0]
         assert "XRAY_VERSION" in warning[0]
 
     def test_an_older_binary_is_warned_about_separately(self, monkeypatch):

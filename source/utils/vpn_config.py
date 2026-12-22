@@ -87,17 +87,15 @@ class VLESSConfig(VPNConfig):
 
     def to_xray_outbound(self, tag: str = "proxy") -> dict[str, Any] | None:
         outbound = _make_base_outbound(tag, "vless")
-        outbound["settings"] = {
-            "vnext": [
-                {
-                    "address": self.host,
-                    "port": self.port,
-                    "users": [
-                        {"id": self.uuid, "flow": self.flow or None, "encryption": self.encryption}
-                    ],
-                }
-            ]
+        settings: dict[str, Any] = {
+            "address": self.host,
+            "port": self.port,
+            "id": self.uuid,
+            "encryption": self.encryption or "none",
         }
+        if self.flow:
+            settings["flow"] = self.flow
+        outbound["settings"] = settings
         security = "reality" if self.reality else ("tls" if self.tls else None)
         _add_stream_settings(outbound, self, security_override=security)
         if self.reality and not _add_reality_settings(outbound, self):
@@ -124,15 +122,10 @@ class VMessConfig(VPNConfig):
     def to_xray_outbound(self, tag: str = "proxy") -> dict[str, Any]:
         outbound = _make_base_outbound(tag, "vmess")
         outbound["settings"] = {
-            "vnext": [
-                {
-                    "address": self.host,
-                    "port": self.port,
-                    "users": [
-                        {"id": self.uuid, "alterId": self.alter_id, "security": self.security}
-                    ],
-                }
-            ]
+            "address": self.host,
+            "port": self.port,
+            "id": self.uuid,
+            "security": self.security,
         }
         _add_stream_settings(outbound, self)
         return outbound
@@ -156,13 +149,9 @@ class TrojanConfig(VPNConfig):
     def to_xray_outbound(self, tag: str = "proxy") -> dict[str, Any] | None:
         outbound = _make_base_outbound(tag, "trojan")
         outbound["settings"] = {
-            "servers": [
-                {
-                    "address": self.host,
-                    "port": self.port,
-                    "password": self.password,
-                }
-            ]
+            "address": self.host,
+            "port": self.port,
+            "password": self.password,
         }
         security = "reality" if self.reality else ("tls" if self.tls else None)
         _add_stream_settings(outbound, self, security_override=security)
@@ -182,14 +171,10 @@ class ShadowsocksConfig(VPNConfig):
     def to_xray_outbound(self, tag: str = "proxy") -> dict[str, Any]:
         outbound = _make_base_outbound(tag, "shadowsocks")
         outbound["settings"] = {
-            "servers": [
-                {
-                    "address": self.host,
-                    "port": self.port,
-                    "method": self.method,
-                    "password": self.password,
-                }
-            ]
+            "address": self.host,
+            "port": self.port,
+            "method": self.method,
+            "password": self.password,
         }
         return outbound
 
@@ -303,7 +288,7 @@ def _parse_vless(url: str) -> VLESSConfig | None:
         remark=parsed.fragment or "",
         uuid=uuid,
         flow=params.get("flow", [""])[0],
-        encryption=params.get("encryption", ["none"])[0],
+        encryption=params.get("encryption", ["none"])[0] or "none",
         tls=security in ("tls", "reality"),
         sni=params.get("sni", [""])[0],
         reality=security == "reality",

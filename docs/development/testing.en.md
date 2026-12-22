@@ -23,7 +23,7 @@ pytest --cov=fetchers --cov=utils  # With a coverage report
 ```
 
 Every test module declares its marker (`pytestmark`), so `-m unit` and
-`-m integration` actually select something: 1537 and 15 tests out of 1552
+`-m integration` actually select something: 1543 and 15 tests out of 1558
 (measured with `pytest --collect-only -q` under each marker). Only the two
 modules that reach the network and skip themselves when it is unavailable
 (`test_fetcher.py`, `test_ip_checker.py`) carry `integration`. Pure logic needs
@@ -37,7 +37,7 @@ third network call, the case fails on `seen == []` instead of passing quietly.
 
 ## Test structure
 
-**1552 tests** in 45 files. A full run takes around 70–80 seconds on the
+**1558 tests** in 46 files. A full run takes around 70–80 seconds on the
 development machine (Windows, Python 3.12); the time depends on disk and machine
 load, so measure with `pytest -q` on your own machine.
 
@@ -50,7 +50,8 @@ load, so measure with `pytest -q` on your own machine.
 | `test_remark_invariance.py` | 273 | a `#name` remark changes no reader's verdict: host/port, both outbound builders, the security verdict, the dedup key, the compat filter |
 | `test_extract_host_port.py` | 35 | `extract_host_port` per URL shape: the scheme dispatch, the encoded vmess/ssr/`ss://` addresses, bracketed IPv6 |
 | `test_xray_tester.py` | 10 | Signals, startup-timeout and hang-safety, the TLS fragment stage, temp-config leak |
-| `test_protocol_parsers.py` | 45 | `_url_to_outbound()` per URL shape: dispatch, rejected ciphers and plugins, SSR passwords, no parser for v1/TUIC |
+| `test_download_xray.py` | 5 | `XRAY_VERSION` pin installs that version instead of auto-updating; default keeps the installed binary as-is |
+| `test_protocol_parsers.py` | 46 | `_url_to_outbound()` per URL shape: dispatch, rejected ciphers and plugins, SSR passwords, no parser for v1/TUIC, `create_multi_config` with flat `settings` |
 | `test_stream_settings_builders.py` | 31 | the `streamSettings` blocks against the keys `StreamConfig` reads: transport aliases, the fingerprint with its fallback, the shared vmess builder |
 | `test_vpn_config.py` | 42 | VPNConfig typed dataclasses |
 | `test_security_filter.py` | 88 | `has_insecure_setting`, all protocols and edge cases, 2022 key length validation, the xray cipher allowlist, `extract_ss_credentials` |
@@ -153,7 +154,7 @@ a measurement from the development machine (Windows), while the runner is Linux,
 that number has never been observed — the headroom is partly held for that unmeasured
 side. Not for the `sys.platform` branches: their sides swap one for one (what Linux
 would cover is what Windows covers instead), and the only block that exists on the
-non-Windows side alone (`utils/download_xray.py:334-338`, the `os.chmod`) is reached by
+non-Windows side alone (`utils/download_xray.py:343-348`, the `os.chmod`) is reached by
 the suite on neither platform — at most ~2 statements of the measured 7635, ~0.03 of a
 point. The runner's number will be recorded here the first time CI runs green.
 

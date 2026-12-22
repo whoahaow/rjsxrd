@@ -56,8 +56,8 @@ class TestXrayProtocolParsers:
         assert result is not None
         assert result["protocol"] == "vless"
         assert result["tag"] == "proxy"
-        assert result["settings"]["vnext"][0]["address"] == "server.example.com"
-        assert result["settings"]["vnext"][0]["port"] == 443
+        assert result["settings"]["address"] == "server.example.com"
+        assert result["settings"]["port"] == 443
         assert result["streamSettings"]["security"] == "tls"
         assert "tlsSettings" in result["streamSettings"]
 
@@ -117,7 +117,9 @@ class TestXrayProtocolParsers:
         result = tester._url_to_outbound(url, "proxy")
         assert result is not None
         assert result["protocol"] == "vmess"
-        assert result["settings"]["vnext"][0]["address"] == "vmess-host.com"
+        assert result["settings"]["address"] == "vmess-host.com"
+        assert result["settings"]["id"] == "uuid-1234"
+        assert "alterId" not in result["settings"]
         assert result["streamSettings"]["security"] == "tls"
 
     def test_vmess_ws_with_path(self):
@@ -148,8 +150,9 @@ class TestXrayProtocolParsers:
         result = tester._url_to_outbound(url, "proxy")
         assert result is not None
         assert result["protocol"] == "trojan"
-        assert result["settings"]["servers"][0]["password"] == "password"
-        assert result["settings"]["servers"][0]["address"] == "trojan.example.com"
+        assert result["settings"]["password"] == "password"
+        assert result["settings"]["address"] == "trojan.example.com"
+        assert result["settings"]["port"] == 443
         assert result["streamSettings"]["security"] == "tls"
 
     def test_trojan_ws(self):
@@ -169,7 +172,8 @@ class TestXrayProtocolParsers:
         result = tester._url_to_outbound(url, "proxy")
         assert result is not None
         assert result["protocol"] == "shadowsocks"
-        assert result["settings"]["servers"][0]["address"] == "ss.example.com"
+        assert result["settings"]["address"] == "ss.example.com"
+        assert result["settings"]["port"] == 443
 
     def test_shadowsocks_weak_cipher_rejected(self):
         tester = self._make_tester()
@@ -236,7 +240,7 @@ class TestXrayProtocolParsers:
         if expected is None:
             assert result is None
         else:
-            assert result["settings"]["servers"][0]["password"] == expected
+            assert result["settings"]["password"] == expected
 
     # --- Hysteria2 ---
 
@@ -320,6 +324,61 @@ class TestXrayProtocolParsers:
         tester = self._make_tester()
         result = tester._url_to_outbound("not even a url", "tag")
         assert result is None
+
+    def test_create_multi_config_accepts_flat_settings_for_every_protocol(self):
+        """xray v26.12.22 rejects nested settings.vnext / settings.servers.
+
+        create_multi_config guards empty credentials before adding an outbound
+        to the batch. It has to read the flat settings shape xray loads now, or
+        every valid config is skipped as broken.
+        """
+        tester = self._make_tester()
+        vmess = base64.b64encode(
+            json.dumps(
+                {
+                    "add": "vm.example.com",
+                    "port": 443,
+                    "id": "12345678-1234-1234-1234-123456789012",
+                    "aid": "0",
+                    "net": "ws",
+                    "tls": "tls",
+                    "path": "/",
+                    "host": "vm.example.com",
+                    "scy": "auto",
+                }
+            ).encode()
+        ).decode()
+        urls = [
+            "vless://12345678-1234-1234-1234-123456789012@v.example.com:443?security=tls",
+            f"vmess://{vmess}",
+            "trojan://password@t.example.com:443?security=tls",
+            "ss://aes-256-gcm:password@ss.example.com:8388",
+            "hysteria2://token@hy.example.com:443?sni=hy.example.com",
+        ]
+
+        config, port_map = tester.create_multi_config(urls, base_port=45000)
+
+        assert config is not None
+        assert set(port_map.values()) == set(urls)
+        by_protocol = {
+            outbound["protocol"]: outbound["settings"]
+            for outbound in config["outbounds"]
+            if outbound["tag"].startswith("proxy")
+        }
+        assert by_protocol["vless"]["address"] == "v.example.com"
+        assert by_protocol["vless"]["id"] == "12345678-1234-1234-1234-123456789012"
+        assert by_protocol["vmess"]["address"] == "vm.example.com"
+        assert by_protocol["vmess"]["id"] == "12345678-1234-1234-1234-123456789012"
+        assert by_protocol["trojan"]["password"] == "password"
+        assert by_protocol["shadowsocks"]["method"] == "aes-256-gcm"
+        assert by_protocol["hysteria"] == {
+            "version": 2,
+            "address": "hy.example.com",
+            "port": 443,
+        }
+        for settings in by_protocol.values():
+            assert "vnext" not in settings
+            assert "servers" not in settings
 
 
 class TestXraySecurityEdgeCases:
@@ -529,7 +588,7 @@ class TestXraySecurityEdgeCases:
         out = parse_ssr_to_outbound(f"ssr://{payload}", "tag")
 
         assert out is not None
-        assert out["settings"]["servers"][0]["method"] == "aes-256-gcm"
+        assert out["settings"]["method"] == "aes-256-gcm"
 
     def test_hysteria_v1_with_insecure_flag_builds_no_outbound(self):
         """SECURITY: `insecure=1` is not a reason to build a v1 outbound.

@@ -20,7 +20,8 @@ from pathlib import Path
 from utils.logger import log
 
 # Xray-core version — override with env XRAY_VERSION to pin a specific version.
-# When unset or empty, auto-update fetches the latest release from GitHub.
+# When unset or empty, an existing binary is kept as-is; the latest release is
+# fetched only when no binary is installed (or auto-update is explicitly enabled).
 XRAY_VERSION = os.environ.get("XRAY_VERSION") or ""
 
 # Base URL for Xray-core releases
@@ -235,24 +236,25 @@ def ensure_xray_installed(
     version: str | None = None,
     xray_dir: str | Path | None = None,
     force: bool = False,
-    auto_update: bool = True,
+    auto_update: bool = False,
 ) -> Path | None:
-    """Ensure Xray-core is installed and up-to-date.
+    """Ensure Xray-core is installed.
 
-    By default fetches the latest version from GitHub. Override with
-    env XRAY_VERSION to pin a specific version.
+    Pin precedence: explicit `version` argument, then env XRAY_VERSION. A pin is
+    installed when the binary is missing or does not match it.
 
-    Auto-update logic:
-      1. If xray exists and auto_update is on → check version against latest
-         release. If outdated, download latest. If current, skip.
-      2. If xray exists and auto_update is off → use current binary as-is.
-      3. If xray doesn't exist → fetch latest from GitHub API and download.
+    Auto-update is off by default:
+      1. Existing xray + pinned version matching → keep as-is.
+      2. Existing xray + pinned version differing → download the pinned version.
+      3. Existing xray + no pin + auto_update → check GitHub for latest; update if newer.
+      4. Existing xray + no pin + no auto_update → keep the current binary as-is.
+      5. No xray → install the pinned version, or the latest release when unpinned.
 
     Args:
-        version: Xray-core version to pin (default: None = auto-detect latest).
+        version: Xray-core version to pin (default: None = XRAY_VERSION env or unpinned).
         xray_dir: Custom installation directory (default: source/xray).
         force: Force re-download even if already installed and up-to-date.
-        auto_update: Check GitHub API for latest version and update if newer.
+        auto_update: Explicitly check GitHub API for a newer release (default: off).
 
     Returns:
         Path: Path to xray binary if successful, None otherwise.
@@ -272,11 +274,19 @@ def ensure_xray_installed(
         return None
 
     xray_path = install_dir / xray_exe
-    target_version = version
+    pinned_version = version or os.environ.get("XRAY_VERSION") or XRAY_VERSION
+    target_version = pinned_version or None
 
-    # ── Auto-update: check current vs latest ──────────────────────────
+    # ── Existing binary: respect pin, optionally auto-update ─────────
     if xray_path.exists() and not force:
-        if auto_update:
+        if pinned_version:
+            current_ver = get_current_xray_version(xray_path)
+            if current_ver and _compare_versions(current_ver, pinned_version) == 0:
+                log(f"Xray {current_ver} matches pinned {pinned_version}")
+                return xray_path
+            log(f"Xray pinned: installing {pinned_version} (installed: {current_ver or 'unknown'})")
+            _clean_xray_dir(install_dir, xray_exe)
+        elif auto_update:
             current_ver = get_current_xray_version(xray_path)
             latest_ver = fetch_latest_xray_version()
             if current_ver and latest_ver:

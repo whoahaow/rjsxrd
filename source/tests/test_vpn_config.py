@@ -128,8 +128,10 @@ class TestVLESSConfig:
         assert out is not None
         assert out["tag"] == "proxy"
         assert out["protocol"] == "vless"
-        assert out["settings"]["vnext"][0]["address"] == "example.com"
-        assert out["settings"]["vnext"][0]["users"][0]["id"] == "test-uuid"
+        assert out["settings"]["address"] == "example.com"
+        assert out["settings"]["port"] == 443
+        assert out["settings"]["id"] == "test-uuid"
+        assert out["settings"]["encryption"] == "none"
         assert out["streamSettings"]["security"] == "tls"
         assert out["streamSettings"]["tlsSettings"]["serverName"] == "sni.example.com"
 
@@ -230,8 +232,11 @@ class TestVMessConfig:
         assert out is not None
         assert out["tag"] == "vmess-proxy"
         assert out["protocol"] == "vmess"
-        assert out["settings"]["vnext"][0]["users"][0]["security"] == "auto"
-        assert out["settings"]["vnext"][0]["users"][0]["alterId"] == 0
+        assert out["settings"]["address"] == "vmess.com"
+        assert out["settings"]["port"] == 443
+        assert out["settings"]["id"] == "uuid-v"
+        assert out["settings"]["security"] == "auto"
+        assert "alterId" not in out["settings"]
         assert out["streamSettings"]["tlsSettings"]["serverName"] == "vmess-sni.com"
 
     def test_ws_grpc_transport(self):
@@ -276,7 +281,9 @@ class TestTrojanConfig:
         assert out is not None
         assert out["tag"] == "trojan-proxy"
         assert out["protocol"] == "trojan"
-        assert out["settings"]["servers"][0]["password"] == "pass123"
+        assert out["settings"]["address"] == "trojan.com"
+        assert out["settings"]["port"] == 443
+        assert out["settings"]["password"] == "pass123"
 
     def test_reality_with_public_key(self):
         cfg = TrojanConfig(
@@ -319,8 +326,10 @@ class TestShadowsocksConfig:
         assert out is not None
         assert out["tag"] == "ss-proxy"
         assert out["protocol"] == "shadowsocks"
-        assert out["settings"]["servers"][0]["method"] == "aes-256-gcm"
-        assert out["settings"]["servers"][0]["password"] == "pass123"
+        assert out["settings"]["address"] == "ss.com"
+        assert out["settings"]["port"] == 8388
+        assert out["settings"]["method"] == "aes-256-gcm"
+        assert out["settings"]["password"] == "pass123"
 
     def test_dedup_key_excludes_password(self):
         """Shadowsocks dedup uses method, not password (same server
@@ -460,9 +469,7 @@ class TestSecurityEdgeCases:
 
         assert cfg is not None
         assert cfg.method == "2022-blake3-aes-256-gcm"
-        assert cfg.to_xray_outbound()["settings"]["servers"][0]["method"] == (
-            "2022-blake3-aes-256-gcm"
-        )
+        assert cfg.to_xray_outbound()["settings"]["method"] == "2022-blake3-aes-256-gcm"
 
     def test_shadowsocks_with_empty_password_returns_none_from_parse(self):
         """SECURITY: parse_url shadowsocks with empty password should
@@ -472,12 +479,12 @@ class TestSecurityEdgeCases:
         )  # method:password = aes-256-gcm:
 
     def test_vless_with_flow_none(self):
-        """When flow is empty, the outbound should have flow=None (not empty string)."""
+        """An empty flow is omitted rather than emitted as null."""
         cfg = VLESSConfig(host="h.com", port=443, uuid="uuid", flow="")
         out = cfg.to_xray_outbound()
-        assert out["settings"]["vnext"][0]["users"][0]["flow"] is None
+        assert "flow" not in out["settings"]
 
     def test_vless_with_flow_set(self):
         cfg = VLESSConfig(host="h.com", port=443, uuid="uuid", flow="xtls-rprx-vision")
         out = cfg.to_xray_outbound()
-        assert out["settings"]["vnext"][0]["users"][0]["flow"] == "xtls-rprx-vision"
+        assert out["settings"]["flow"] == "xtls-rprx-vision"

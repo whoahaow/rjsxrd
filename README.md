@@ -435,7 +435,7 @@ source/               - исходный код генератора
  │   ├─ purge_stale_urls.py - очистка по git timestamp
  │   ├─ setup-vps.sh   - скрипт развёртывания на VPS
  │   └─ test_telegram_proxies.py - тестирование Telegram прокси
- ├─ tests/            - unit-тесты (1552 тестов, 45 файла)
+ ├─ tests/            - unit-тесты (1558 тестов, 46 файла)
  │   ├─ __init__.py
  │   ├─ conftest.py   - фикстуры и конфигурация pytest
  │   ├─ test_bypass_builder_remainder.py - запись остатка <300 в bypass-{N}.txt и порядок пинга в bypass-all.txt
@@ -443,6 +443,7 @@ source/               - исходный код генератора
  │   ├─ test_config_tagger.py
  │   ├─ test_content_sniffing.py - сниффинг base64-подписок по всем схемам
  │   ├─ test_docs_figures.py
+ │   ├─ test_download_xray.py - пин версии и автообновление только по явному запросу
  │   ├─ test_executor_cache.py
  │   ├─ test_extract_host_port.py - `extract_host_port`: dispatch по схеме, кодированные vmess/ssr/ss-адреса, IPv6 в скобках
  │   ├─ test_fetch_guard_scope.py - письменная граница гарда: запись allowlist, отключающая гард (отклоняется при загрузке), формы записей, обещанные настройкой
@@ -550,7 +551,7 @@ cd source && ../.venv/Scripts/python.exe main.py   # конфиги появят
 
 #### Запуск тестов
 
-Проект включает набор unit-тестов для проверки корректности работы основных модулей (1552 тестов, 45 файла; замер — `pytest -q`):
+Проект включает набор unit-тестов для проверки корректности работы основных модулей (1558 тестов, 46 файла; замер — `pytest -q`):
 
 ```bash
 # тестовый тулчейн — из корня репозитория

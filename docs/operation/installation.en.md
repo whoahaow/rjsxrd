@@ -113,11 +113,12 @@ Before running, the generator performs 5 checks via `health_check.py`:
 
 One more line goes to the log: the version of the binary itself. It is asked of `xray version`
 when the binary is found and executable, and compared against the release the refusal rules were
-read from (`v26.3.27` — `RULES_VERIFIED_AGAINST` in `utils/xray_compat.py`). The binary comes from
-`releases/latest` unless `XRAY_VERSION` is set, so a mismatch is not a failed check but a sign to
-re-read the rules: it is visible in the log of the run where things start drifting. It is
-deliberately not a check — a newer xray can still verify configs, and there is no reason to stop
-publishing over a bookkeeping difference.
+verified against (`v26.12.22` — `RULES_VERIFIED_AGAINST` in `utils/xray_compat.py`). An installed
+binary is kept as-is by default — auto-update to `releases/latest` is off — and `XRAY_VERSION`
+pins the version to install. A mismatch is not a failed check but a sign to re-read the rules: it
+is visible in the log of the run where things start drifting. It is deliberately not a check — a
+newer xray can still verify configs, and there is no reason to stop publishing over a bookkeeping
+difference.
 
 The internet check does not block the run — on its failure, the generator continues to work with a warning.
 

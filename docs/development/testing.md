@@ -23,7 +23,7 @@ pytest --cov=fetchers --cov=utils  # С отчётом о покрытии
 ```
 
 Маркеры проставлены на каждом тестовом модуле (`pytestmark`), поэтому `-m unit`
-и `-m integration` действительно что-то выбирают: 1537 и 15 тестов из 1552
+и `-m integration` действительно что-то выбирают: 1543 и 15 тестов из 1558
 (замер — `pytest --collect-only -q` с тем и другим маркером). Сеть трогают
 только два модуля (`test_fetcher.py`, `test_ip_checker.py`) — они помечены
 `integration`. Чистая логика сети не требует и лежит в unit-модулях, включая
@@ -36,7 +36,7 @@ api.github.com, и это измерено, а не предполагается
 
 ## Структура тестов
 
-Всего **1552 тестов** в 45 файлах. Полный прогон на машине разработки (Windows,
+Всего **1558 тестов** в 46 файлах. Полный прогон на машине разработки (Windows,
 Python 3.12) занимает около 70–80 секунд; время зависит от диска и загрузки
 машины, поэтому ориентируйтесь на `pytest -q` у себя.
 
@@ -49,7 +49,8 @@ Python 3.12) занимает около 70–80 секунд; время зав
 | `test_remark_invariance.py` | 273 | ремарк `#name` не меняет вердикт ни одного читателя: host/port, оба строителя outbound, вердикт безопасности, ключ дедупликации, compat-фильтр |
 | `test_extract_host_port.py` | 35 | `extract_host_port` по каждой форме URL: dispatch по схеме, кодированные vmess/ssr/`ss://`-адреса, IPv6 в скобках |
 | `test_xray_tester.py` | 10 | Сигналы, startup-timeout и hang-safety, TLS fragment stage, утечка temp-конфига |
-| `test_protocol_parsers.py` | 45 | `_url_to_outbound()` по каждой форме URL: dispatch, отклонённые шифры и плагины, SSR-пароли, отсутствие парсера у v1/TUIC |
+| `test_download_xray.py` | 5 | Пин `XRAY_VERSION` ставит нужную версию вместо автообновления; по умолчанию установленный бинарник не обновляется |
+| `test_protocol_parsers.py` | 46 | `_url_to_outbound()` по каждой форме URL: dispatch, отклонённые шифры и плагины, SSR-пароли, отсутствие парсера у v1/TUIC, `create_multi_config` с плоскими `settings` |
 | `test_stream_settings_builders.py` | 31 | блоки `streamSettings` против ключей, которые читает `StreamConfig`: алиасы транспортов, fingerprint с fallback, общий builder для vmess |
 | `test_vpn_config.py` | 42 | VPNConfig typed dataclass'ы |
 | `test_security_filter.py` | 88 | `has_insecure_setting`, все протоколы и edge-кейсы, 2022 key length validation, allowlist шифров xray, `extract_ss_credentials` |
@@ -151,7 +152,7 @@ Python 3.12) занимает около 70–80 секунд; время зав
 наблюдалось, — запас держится и под эту неизмеренную сторону. Не под ветки
 `sys.platform`: их стороны меняются местами одна за другую (что покрыл бы Linux,
 того не покрывает Windows), а единственный блок, существующий только на
-не-Windows стороне (`utils/download_xray.py:334-338`, `os.chmod`), набор не
+не-Windows стороне (`utils/download_xray.py:343-348`, `os.chmod`), набор не
 достигает ни на одной из платформ, — это не более ~2 операторов из 7635, ~0,03
 пункта. Число раннера будет записано здесь, когда CI впервые пройдёт успешно.
 

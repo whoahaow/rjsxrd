@@ -31,13 +31,13 @@ from utils.logger import log
 from utils.security_filter import extract_ss_credentials, is_xray_cipher
 from utils.url_payload import is_truthy
 
-# The xray-core release every rule here and every outbound shape in the parsers was
-# read from. The binary is downloaded from `releases/latest` unless `XRAY_VERSION`
-# pins it, so a new release can delete a transport or rename a field while these
-# patterns keep refusing on a reading that no longer describes the program being
-# run. `health_check.check_xray_version()` compares the two at startup and says in
-# the log which one this run trusted.
-RULES_VERIFIED_AGAINST = "v26.3.27"
+# The xray-core release these rules and the flat outbound shapes in the parsers
+# were verified against (v26.12.22 removed nested `settings.vnext`/`servers` in
+# #7505). An installed binary is kept as-is unless `XRAY_VERSION` pins another
+# release, so a new release can rename a field or delete a transport while these
+# patterns keep refusing on an older reading. `health_check.check_xray_version()`
+# compares the two at startup and says in the log which one this run trusted.
+RULES_VERIFIED_AGAINST = "v26.12.22"
 
 # Regex for validating UUIDs (standard format: 8-4-4-4-12 hex)
 _RE_UUID = re.compile(

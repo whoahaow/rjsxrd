@@ -535,37 +535,20 @@ class XrayTester:
                 protocol = outbound.get("protocol", "")
                 settings = outbound.get("settings", {})
 
-                # Check VLESS/REALITY configs
-                if protocol == "vless":
-                    vnext = settings.get("vnext", [])
-                    if vnext and len(vnext) > 0:
-                        users = vnext[0].get("users", [])
-                        if users and len(users) > 0:
-                            user = users[0]
-                            # Empty UUID/password
-                            if not user.get("id"):
-                                skipped_urls.append((url, "VLESS/REALITY with empty UUID"))
-                                continue
+                # Check VLESS/REALITY configs (flat settings since xray v26.12.22)
+                if protocol == "vless" and not settings.get("id"):
+                    skipped_urls.append((url, "VLESS/REALITY with empty UUID"))
+                    continue
 
                 # Check Shadowsocks configs
-                if protocol == "shadowsocks":
-                    servers = settings.get("servers", [])
-                    if servers and len(servers) > 0:
-                        password = servers[0].get("password", "")
-
-                        # Empty password
-                        if not password:
-                            skipped_urls.append((url, "Shadowsocks with empty password"))
-                            continue
+                if protocol == "shadowsocks" and not settings.get("password"):
+                    skipped_urls.append((url, "Shadowsocks with empty password"))
+                    continue
 
                 # Check Trojan configs
-                if protocol == "trojan":
-                    servers = settings.get("servers", [])
-                    if servers and len(servers) > 0:
-                        password = servers[0].get("password", "")
-                        if not password:
-                            skipped_urls.append((url, "Trojan with empty password"))
-                            continue
+                if protocol == "trojan" and not settings.get("password"):
+                    skipped_urls.append((url, "Trojan with empty password"))
+                    continue
 
             except (KeyError, ValueError, IndexError, TypeError, json.JSONDecodeError) as e:
                 skipped_urls.append((url, f"Validation error: {str(e)[:60]}"))

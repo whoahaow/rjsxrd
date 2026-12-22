@@ -259,8 +259,9 @@ userinfo — то место, где VLESS хранит id, а Trojan парол
 фильтров стоят `none` и `plain`: `xray_compat.py` отклоняет то, что xray не
 загрузит, а `security_filter.py` помечает то, что загружается без шифрования.
 
-Что НЕ отклоняется: Hysteria2 — outbound для неё xray добавил в v26.1.13, а пайплайн
-берёт `releases/latest`, и отказ от неё лишал проверки рабочие ноды. С Reality иначе:
+Что НЕ отклоняется: Hysteria2 — outbound для неё xray добавил в v26.1.13, а установка
+без бинарника берёт `releases/latest` (или `XRAY_VERSION`), и отказ от неё лишал проверки
+рабочие ноды. С Reality иначе:
 `StreamConfig.Build()` сверяет разрешённое имя транспорта и отвечает
 `REALITY only supports RAW, XHTTP and gRPC for now.` поверх ws, httpupgrade, kcp и
 hysteria (`transport_internet.go:1777-1780`, v26.3.27) — такие конфиги отклоняются до

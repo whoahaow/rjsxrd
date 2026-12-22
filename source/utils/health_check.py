@@ -110,11 +110,11 @@ def check_xray_version(xray_path: str) -> str | None:
     """Log which xray build this run verifies against.
 
     Every refusal in `utils/xray_compat.py` and every outbound shape in the parsers
-    was read from xray-core's source at one release, `RULES_VERIFIED_AGAINST`. The
-    binary itself comes from `releases/latest` unless `XRAY_VERSION` pins it, so a
-    new xray can rename a field or delete a transport between two runs and leave
-    rules nobody re-checked still deciding what gets published. This makes the run
-    that drifts identifiable in the log; it changes no verdict.
+    was verified against xray-core's source at one release, `RULES_VERIFIED_AGAINST`.
+    The binary is kept as-is once installed unless `XRAY_VERSION` pins another
+    release, so a new xray can rename a field or delete a transport and leave rules
+    nobody re-checked still deciding what gets published. This makes the run that
+    drifts identifiable in the log; it changes no verdict.
 
     Returns the detected version, or None when the binary will not say — which is
     also a warning, because then the drift would be invisible.

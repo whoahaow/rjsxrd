@@ -435,7 +435,7 @@ source/               - generator source code
  │   ├─ purge_stale_urls.py - cleaning by git timestamp
  │   ├─ setup-vps.sh   - VPS deployment script
  │   └─ test_telegram_proxies.py - testing Telegram proxies
- ├─ tests/            - unit tests (1552 tests, 45 files)
+ ├─ tests/            - unit tests (1558 tests, 46 files)
  │   ├─ __init__.py
  │   ├─ conftest.py   - pytest fixtures and configuration
  │   ├─ test_bypass_builder_remainder.py - trailing <300 remainder flush to bypass-{N}.txt and ping sort in bypass-all.txt
@@ -443,6 +443,7 @@ source/               - generator source code
  │   ├─ test_config_tagger.py
  │   ├─ test_content_sniffing.py - base64 subscription sniffing across every scheme
  │   ├─ test_docs_figures.py
+ │   ├─ test_download_xray.py - version pinning and explicit-only auto-update
  │   ├─ test_executor_cache.py
  │   ├─ test_extract_host_port.py - `extract_host_port`: the scheme dispatch, the encoded vmess/ssr/ss addresses, bracketed IPv6
  │   ├─ test_fetch_guard_scope.py - the guard's written scope: the allowlist entry that switches it off (refused at load), the entry forms the setting promises
@@ -550,7 +551,7 @@ cd source && ../.venv/Scripts/python.exe main.py   # configs will appear in ../g
 
 #### Running the tests
 
-The project includes a set of unit tests to verify the correctness of the main modules (1552 tests, 45 files; measured with `pytest -q`):
+The project includes a set of unit tests to verify the correctness of the main modules (1558 tests, 46 files; measured with `pytest -q`):
 
 ```bash
 # test toolchain — from the repository root

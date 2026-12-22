@@ -279,9 +279,9 @@ for the same reason instead of reporting a parse failure.
 
 Refused are the configs that parse and then fail when xray loads the JSON: a dead
 UUID, a garbage `encryption=` value, a VLESS `flow=` outside the three xray
-switches on, a non-empty `flow=` on trojan, trojan with explicit `security=none`
-(xray v26.12.22: `trojan without TLS is prohibited unless the server address is a
-private IP or domain`), hysteria v1, Hysteria2 with
+switches on, a non-empty `flow=` on trojan, trojan with an explicit `security`
+other than `tls` (`security=reality`, `security=`, or any other value), or a
+literal `#` before `@`, hysteria v1, Hysteria2 with
 `insecure=1` and no `pinSHA256` or with a pin that is not 32 bytes of hex, a
 `type=` the transport builder cannot resolve (the deleted `h2`, `h3`, `http`,
 `quic` and every unregistered name — but not `splithttp` or `mkcp`, which are

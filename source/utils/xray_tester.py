@@ -495,6 +495,8 @@ class XrayTester:
                 continue
             port = allocated[0]
             next_port = port + 1
+            if busy_ports is not None:
+                busy_ports.add(port)
 
             # PRE-VALIDATE: Skip obviously broken configs BEFORE parsing
             # Skip configs that commonly cause Xray to crash entire batch
@@ -684,20 +686,20 @@ class XrayTester:
                 stdout_text = ""
                 stderr_text = read_output_file(output_file).strip()
                 error_detail = (
-                    stderr_text[:LOG_XRAY_ERROR_LENGTH]
+                    stderr_text[-LOG_XRAY_ERROR_LENGTH:]
                     if stderr_text
                     else "Xray exited immediately"
                 )
 
                 is_config_failure = any(
-                    marker in error_detail.lower()
+                    marker in stderr_text.lower()
                     for marker in ("failed to load config", "failed to build", "infra/conf")
                 )
                 if not is_config_failure and self._is_xray_spam(error_detail):
                     self._track_error("XRAY_RESOURCE")
                     error_detail = "Xray resource error (filtered)"
                 else:
-                    log(f"Xray error: {error_detail[:LOG_ERROR_SAMPLE_LENGTH]}")
+                    log(f"Xray error: {error_detail[-LOG_ERROR_SAMPLE_LENGTH:]}")
 
                 # Log full error to run diagnostics file
                 _log_xray_error(
@@ -730,9 +732,9 @@ class XrayTester:
                         process.wait(timeout=2)
                 stdout_text = ""
                 stderr_text = read_output_file(output_file).strip()
-                error_detail = stderr_text[:2000] if stderr_text else ""
+                error_detail = stderr_text[-LOG_XRAY_ERROR_LENGTH:] if stderr_text else ""
                 if error_detail:
-                    log(f"Xray port error: {error_detail[:1000]}")
+                    log(f"Xray port error: {error_detail[-1000:]}")
 
                 # Log port binding failure to diagnostics file
                 _log_xray_error(

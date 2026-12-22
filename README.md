@@ -435,7 +435,7 @@ source/               - исходный код генератора
  │   ├─ purge_stale_urls.py - очистка по git timestamp
  │   ├─ setup-vps.sh   - скрипт развёртывания на VPS
  │   └─ test_telegram_proxies.py - тестирование Telegram прокси
- ├─ tests/            - unit-тесты (1565 тестов, 46 файла)
+ ├─ tests/            - unit-тесты (1569 тестов, 46 файла)
  │   ├─ __init__.py
  │   ├─ conftest.py   - фикстуры и конфигурация pytest
  │   ├─ test_bypass_builder_remainder.py - запись остатка <300 в bypass-{N}.txt и порядок пинга в bypass-all.txt
@@ -552,7 +552,7 @@ cd source && ../.venv/Scripts/python.exe main.py   # конфиги появят
 
 #### Запуск тестов
 
-Проект включает набор unit-тестов для проверки корректности работы основных модулей (1565 тестов, 46 файла; замер — `pytest -q`):
+Проект включает набор unit-тестов для проверки корректности работы основных модулей (1569 тестов, 46 файла; замер — `pytest -q`):
 
 ```bash
 # тестовый тулчейн — из корня репозитория
@@ -592,7 +592,7 @@ python main.py --tcp-ping
 
 **Batch-верификация (shared Xray, экономия RAM для тысяч конфигов):**
 ```bash
-XRAY_BATCH_SIZE=500 XRAY_BATCH_PING_CONCURRENCY=500 python main.py
+XRAY_BATCH_SIZE=200 XRAY_BATCH_PING_CONCURRENCY=200 python main.py
 ```
 Batch-режим включён всегда; переменные окружения задают размер chunk'а, число async-пингов и задержку готовности (`XRAY_BATCH_STARTUP_DELAY_MS=200`).
 

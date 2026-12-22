@@ -9,12 +9,12 @@
 | Загрузка URL | ThreadPoolExecutor | **50** (настраивается) |
 | Запись файлов | ThreadPoolExecutor | 8 |
 | Фильтрация конфигов | ProcessPoolExecutor | 8* |
-| Xray-верификация | Shared Xray + async curl_cffi | **500** ping-запросов на chunk (`XRAY_BATCH_PING_CONCURRENCY`, 10-1000) |
+| Xray-верификация | Shared Xray + async curl_cffi | **200** ping-запросов на chunk (`XRAY_BATCH_PING_CONCURRENCY`, 10-1000) |
 | TCP-пинг | asyncio | до 300 (`VALIDATION_TCP_CONCURRENCY`) |
 
 \* Количество CPU.
 
-**Chunk'и** идут последовательно по умолчанию (`XRAY_BATCH_PROCESSES=1`); один Xray обслуживает до `XRAY_BATCH_SIZE=500` конфигов.
+**Chunk'и** идут последовательно по умолчанию (`XRAY_BATCH_PROCESSES=1`); один Xray обслуживает до `XRAY_BATCH_SIZE=200` конфигов.
 
 ### ExecutorCache — кэширование пулов потоков
 
@@ -89,22 +89,22 @@ MAX_WORKERS=80                # Параллельных загрузок URL (�
 
 ### Batch-верификация (Shared Xray)
 
-Верификация всегда идёт через shared-Xray chunk'и: один процесс Xray обслуживает до `XRAY_BATCH_SIZE` конфигов через N SOCKS-входов (v2rayN-стиль), поэтому 1000 конфигов — это 2 процесса при значении по умолчанию 500, а не 1000 отдельных запусков. При последовательных chunk'ах на пике держится один процесс (~50MB).
+Верификация всегда идёт через shared-Xray chunk'и: один процесс Xray обслуживает до `XRAY_BATCH_SIZE` конфигов через N SOCKS-входов (v2rayN-стиль), поэтому 1000 конфигов — это 5 процессов при значении по умолчанию 200, а не 1000 отдельных запусков. При последовательных chunk'ах на пике держится один процесс (~50MB).
 
 **Как это работает:**
-- Конфиги режутся на chunk'и по `XRAY_BATCH_SIZE` (по умолчанию 500; диапазон 50-2000)
+- Конфиги режутся на chunk'и по `XRAY_BATCH_SIZE` (по умолчанию 200; диапазон 50-2000)
 - При `XRAY_BATCH_PROCESSES=1` chunk'и идут последовательно; большее значение включает пул процессов
 - В каждом chunk один Xray с N входами; готовность ждёт первый и последний inbound-порт
-- Пинг идёт асинхронно через `curl_cffi` и `socks5h://` (DNS через proxy); параллельность внутри chunk — `XRAY_BATCH_PING_CONCURRENCY` (500 по умолчанию, 10-1000)
+- Пинг идёт асинхронно через `curl_cffi` и `socks5h://` (DNS через proxy); параллельность внутри chunk — `XRAY_BATCH_PING_CONCURRENCY` (200 по умолчанию, 10-1000)
 - Если старт Xray упал из-за плохого конфига, chunk не теряется: `xray run -test` ищет poison URL за O(log N), затем рекурсивная бисекция и одиночная изоляция малых срезов
 - stdout/stderr Xray пишутся в temp-файл вместо pipe, поэтому длинный вывод не блокирует процесс
 
 **Настройка (переменные окружения):**
 
 ```bash
-XRAY_BATCH_SIZE=500                 # Конфигов на один Xray (50-2000)
+XRAY_BATCH_SIZE=200                 # Конфигов на один Xray (50-2000)
 XRAY_BATCH_PROCESSES=1              # Параллельных Xray процессов (обычно 1)
-XRAY_BATCH_PING_CONCURRENCY=500     # Async ping-запросов внутри chunk (10-1000)
+XRAY_BATCH_PING_CONCURRENCY=200     # Async ping-запросов внутри chunk (10-1000)
 XRAY_BATCH_STARTUP_DELAY_MS=200     # Задержка перед пингом (50-5000ms, по умолч. 200)
 XRAY_BATCH_PORT_RANGE_SIZE=2000     # Диапазон портов на chunk (100-5000)
 ```

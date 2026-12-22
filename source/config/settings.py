@@ -449,11 +449,12 @@ XRAY_PROCESS_FORCE_KILL_TIMEOUT = XRAY_LIFECYCLE["force_kill_timeout"]
 
 # === Batch verification (shared xray, N inbounds per process) ===
 # Max configs per shared xray instance (inbounds per config).
-# 500 matches verified live-VPS tuning; failed chunks are bisected, not dropped.
-XRAY_BATCH_SIZE = _validate_int_env("XRAY_BATCH_SIZE", 500, 50, 2000)
+# 200 matches verified live-VPS tuning on a 1-core/1GB host; failed chunks are
+# bisected, not dropped.
+XRAY_BATCH_SIZE = _validate_int_env("XRAY_BATCH_SIZE", 200, 50, 2000)
 
 # Concurrent HTTP pings inside one shared-xray chunk.
-XRAY_BATCH_PING_CONCURRENCY = _validate_int_env("XRAY_BATCH_PING_CONCURRENCY", 500, 10, 1000)
+XRAY_BATCH_PING_CONCURRENCY = _validate_int_env("XRAY_BATCH_PING_CONCURRENCY", 200, 10, 1000)
 
 # Max concurrent xray processes in batch mode. Set to 1 to match v2rayN
 # exactly — one xray at a time, sequential batches. No port races.

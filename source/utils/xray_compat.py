@@ -313,10 +313,16 @@ def _xray_incompatible_reason(cfg: str) -> str:
     # Trojan without TLS is a load failure on public hosts in xray v26.12.22:
     # `infra/conf: trojan without TLS is prohibited unless the server address is
     # a private IP or domain`. The parser defaults omitted security to tls, so
-    # only an explicit `security=none` reaches this rejection.
+    # every explicit non-tls value (including reality and an empty value) is
+    # refused here; xray loads only genuine trojan TLS.
     if cfg_lower.startswith("trojan://"):
+        authority = cfg.split("://", 1)[1]
+        hash_pos = authority.find("#")
+        at_pos = authority.find("@")
+        if hash_pos != -1 and (at_pos == -1 or hash_pos < at_pos):
+            return "trojan URL has an unencoded # before @"
         security = _query_value(cfg, "security")
-        if security is not None and security.lower() == "none":
-            return "trojan without TLS is prohibited by xray"
+        if security is not None and security.lower() != "tls":
+            return f"trojan security must be tls: {security or 'empty'}"
 
     return ""

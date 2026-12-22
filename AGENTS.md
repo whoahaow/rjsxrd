@@ -550,12 +550,12 @@ python main.py --proxy-chain="vless://hop1,vless://hop2,vless://hop3"
 - **Shared-Xray batch verification** — one xray process serves up to `XRAY_BATCH_SIZE` configs through N SOCKS inbounds; chunks run sequentially when `XRAY_BATCH_PROCESSES=1`
 
 ### Batch Mode (Shared Xray)
-Verification always runs through shared-Xray chunks. One xray process carries up to `XRAY_BATCH_SIZE` configs via N SOCKS inbounds — **v2rayN-style** — so 1000 configs mean 2 processes at the default of 500 instead of 1000 one-per-config processes. Ports in each chunk are allocated from one busy-port snapshot, and a failed start is isolated rather than discarding the chunk.
+Verification always runs through shared-Xray chunks. One xray process carries up to `XRAY_BATCH_SIZE` configs via N SOCKS inbounds — **v2rayN-style** — so 1000 configs mean 5 processes at the default of 200 instead of 1000 one-per-config processes. Ports in each chunk are allocated from one busy-port snapshot, and a failed start is isolated rather than discarding the chunk.
 
 **Settings** (all env-overridable, see `source/config/settings.py`):
-- `XRAY_BATCH_SIZE` — max configs per shared xray (default 500, range 50-2000).
+- `XRAY_BATCH_SIZE` — max configs per shared xray (default 200, range 50-2000).
 - `XRAY_BATCH_PROCESSES` — concurrent xray processes (default 1, must be 1 for stable operation).
-- `XRAY_BATCH_PING_CONCURRENCY` — async HTTP pings inside one chunk (default 500, range 10-1000).
+- `XRAY_BATCH_PING_CONCURRENCY` — async HTTP pings inside one chunk (default 200, range 10-1000).
 - `XRAY_BATCH_STARTUP_DELAY_MS` — delay after xray start before pinging (default 200ms, range 50-5000).
 - `XRAY_BATCH_PORT_RANGE_SIZE` — port range per chunk (default 2000, range 100-5000). Must be ≥ XRAY_BATCH_SIZE × 2.
 
@@ -640,7 +640,7 @@ pytest -n auto                      # Parallel execution
 **Fixtures** (`source/tests/conftest.py`): sample VLESS/VMess/Trojan/SS configs, MTProto/SOCKS5 proxies, temp files, mock logger.
 
 ### Test Coverage
-The full suite collects **1565 tests** across 46 test files (full run in ~60s). `docs/development/testing.md` holds the authoritative per-module counts, and
+The full suite collects **1569 tests** across 46 test files (full run in ~60s). `docs/development/testing.md` holds the authoritative per-module counts, and
 `tests/test_docs_figures.py` fails the suite when they drift. The list below is a
 snapshot for orientation: its per-file numbers are not kept in step, so do not
 correct a count here without correcting the guard's file too.
@@ -650,8 +650,8 @@ correct a count here without correcting the guard's file too.
 - `test_extract_host_port.py` - 35 host/port tests, split out of the file-utils file: the scheme dispatch, the encoded vmess/ssr/`ss://` addresses, bracketed IPv6
 - `test_fetch_guard_scope.py` - 70 destination-guard tests (refused ranges, the allowlist, the warning-filter walk)
 - `test_fetch_posture.py` - 55 fetch-security tests (refusals, the token host set, the run conditions)
-- `test_xray_tester.py` - 11 tester lifecycle tests (signals, fragment stage, process I/O, syntax validation)
-- `test_protocol_parsers.py` - 45 URL-to-outbound tests, split out of the tester file
+- `test_xray_tester.py` - 12 tester lifecycle tests (signals, fragment stage, process I/O, tail-truncated errors, syntax validation)
+- `test_protocol_parsers.py` - 47 URL-to-outbound tests, split out of the tester file
 - `test_stream_settings_builders.py` - 25 `streamSettings` tests, split out of the parsers file: xray's own key names, the transport aliases, the fingerprint fallback, the shared vmess builder
 - `test_vpn_config.py` - 35 VPNConfig typed dataclass tests
 - `test_security_filter.py` - 88 security filter tests (all protocols and edge cases, 2022 key length validation, the xray cipher allowlist, `extract_ss_credentials` across all four encodings)
@@ -812,7 +812,8 @@ Configs pass through these filters in order before reaching Xray:
    - A `type=` xray's transport builder cannot resolve: `h2`, `h3`, `http`, `quic` return a removal error and any other unregistered spelling returns `unknown transport protocol`. `splithttp` is an accepted alias of `xhttp`, and `kcp`/`mkcp` still build, so all four are testable
    - An unknown stream `security=` on vless/trojan/vmess — only `tls`, `reality`, `none` load. Scoped to those schemes because `security=` on an `ss://` URL names the cipher. Parameter names are folded to lowercase by every reader (`query_parameters`), matching this rule's own case-insensitive matching, and `security`/`type`/`fp` values are folded where xray folds them
    - A non-empty `flow=` on a trojan URL — `trojan.go` returns a removed-feature error for any flow
-   - A trojan URL with explicit `security=none` — xray v26.12.22 rejects public trojan outbounds without TLS (`trojan without TLS is prohibited unless the server address is a private IP or domain`). Omitting `security` defaults to TLS in the parser, and `security=tls` / `security=reality` remain testable
+   - A trojan URL with explicit `security` not equal to `tls` (`none`, `reality`, empty, any other value) — xray v26.12.22 rejects public trojan outbounds without TLS (`trojan without TLS is prohibited unless the server address is a private IP or domain`). Omitting `security` defaults to TLS in the parser and stays accepted, as does `security=tls`
+   - A malformed trojan URL with a literal `#` before `@` — an unencoded `#` in the password breaks fragment splitting before the parser can read the address
    - A `flow=` on VLESS other than `xtls-rprx-vision` or its `-udp443` variant — `vless.go` switches on those and errors on the rest, which is why `xtls-rprx-direct*` and `xtls-rprx-splice*` are refused while `-udp443` is not
    - A Shadowsocks/SSR cipher outside `SS_XRAY_CIPHERS` — `cipherFromString` returns
      `CipherType_UNKNOWN` for anything it does not name, so `aes-256-cfb` (the ssserver
@@ -849,8 +850,8 @@ When adding a new protocol: add parser to protocol_parsers.py, register in xray_
 ### Adjust Concurrency & Timeouts
 Edit `source/config/settings.py` or use env vars:
 - `MAX_WORKERS` - Download concurrency (default: 50, env overridable)
-- `XRAY_BATCH_SIZE` - Configs per shared xray chunk (default: 500, range 50-2000)
-- `XRAY_BATCH_PING_CONCURRENCY` - Async HTTP pings per chunk (default: 500, range 10-1000)
+- `XRAY_BATCH_SIZE` - Configs per shared xray chunk (default: 200, range 50-2000)
+- `XRAY_BATCH_PING_CONCURRENCY` - Async HTTP pings per chunk (default: 200, range 10-1000)
 - `XRAY_BATCH_STARTUP_DELAY_MS` - Delay before pinging after xray starts (default: 200ms, range 50-5000)
 - `FETCH_TIMEOUT` - HTTP request timeout (default: 90s, env overridable; connect=10s, low-speed=5120 B/s over 15s)
 - `FETCH_MAX_ATTEMPTS` - Retry attempts per URL (default: 3, env overridable)
@@ -864,7 +865,7 @@ Edit `source/config/settings.py` or use env vars:
 - `FRAGMENT_LENGTH` - Fragment packet length range (default: 100-200)
 - `FRAGMENT_INTERVAL` - Fragment pacing range; xray's field for it is `delay` (default: 10-20)
 - `XRAY_STARTUP_TIMEOUT` - Max seconds to wait for xray to bind port (default: 3)
-- Environment overrides: `FETCH_TIMEOUT=4 XRAY_BATCH_SIZE=500 python3 main.py`
+- Environment overrides: `FETCH_TIMEOUT=4 XRAY_BATCH_SIZE=200 python3 main.py`
 - `XRAY_VERSION` — pins the xray-core release `download_xray.py` fetches. An installed binary is
   kept as-is by default (no auto-update); a missing binary installs the pinned version or
   `releases/latest`. `utils/xray_compat.py` rules were read at `v26.12.22`, and the startup
@@ -968,7 +969,7 @@ on:
 - **Create all.txt:** 5-10s (deduplication)
 - **SNI/CIDR filter:** 5-15s (parallel, up to 32 chunks)
 - **Per-source yield stats:** < 0.5s (batch filter_secure_configs)
-- **Xray verification:** 60-180s (shared-Xray batch, 500 configs per chunk)
+- **Xray verification:** 60-180s (shared-Xray batch, 200 configs per chunk)
 - **Protocol splitting:** 5-10s (parallel writes)
 - **URL Health Report:** < 0.1s (in-memory)
 - **Upload:** 20-40s (GitHub API, parallel)

@@ -260,9 +260,9 @@ userinfo — то место, где VLESS хранит id, а Trojan парол
 
 Отклоняются конфиги, которые парсятся, но валят xray на загрузке конфига:
 нерабочий UUID, мусорное значение `encryption=`, `flow=` у VLESS вне трёх значений,
-которые xray разбирает, непустой `flow=` у trojan, trojan с явным `security=none`
-(xray v26.12.22: `trojan without TLS is prohibited unless the server address is a
-private IP or domain`), Hysteria v1, Hysteria2 с
+которые xray разбирает, непустой `flow=` у trojan, trojan с `security` не равным
+`tls` (`security=reality`, `security=`, любой другой явный вариант), или с
+незакодированным `#` до `@`, Hysteria v1, Hysteria2 с
 `insecure=1` без `pinSHA256` — или с pin, который не является 32 байтами hex, —
 `type=`, который транспортный билдер не разрешает (удалённые `h2`, `h3`, `http`,
 `quic` и любое незарегистрированное имя; `splithttp` и `mkcp` в список не входят,

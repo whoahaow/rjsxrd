@@ -382,6 +382,24 @@ class TestXrayProtocolParsers:
             assert "vnext" not in settings
             assert "servers" not in settings
 
+    def test_create_multi_config_skips_long_busy_port_block(self, monkeypatch):
+        """25 consecutive busy ports must not stall next_port for the whole chunk."""
+        import utils.xray_tester as xt
+
+        tester = self._make_tester()
+        busy = set(range(25000, 25025))
+        monkeypatch.setattr(xt, "snapshot_busy_tcp_ports", lambda: busy)
+        urls = [
+            f"vless://12345678-1234-1234-1234-123456789012@h{i}.example.com:443?security=tls"
+            for i in range(3)
+        ]
+
+        config, port_map = tester.create_multi_config(urls, base_port=25000)
+
+        assert config is not None
+        assert set(port_map.values()) == set(urls)
+        assert set(port_map) == set(range(25025, 25025 + len(urls)))
+
 
 class TestXraySecurityEdgeCases:
     """Security-relevant edge cases in protocol parsing.

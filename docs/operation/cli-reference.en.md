@@ -111,8 +111,8 @@ All variables can be set via the `.env` file in the project root (see `.env.exam
 | `VALIDATION_MAX_WORKERS` | 200 | Maximum verification threads |
 | `VALIDATION_TCP_TIMEOUT` | 3 | TCP connection timeout (s) |
 | `VALIDATION_HTTP_TIMEOUT` | 5 | HTTP request timeout (s) |
-| `XRAY_BATCH_SIZE` | 500 | Configs per one Xray in batch mode (50-2000) |
+| `XRAY_BATCH_SIZE` | 200 | Configs per one Xray in batch mode (50-2000) |
 | `XRAY_BATCH_PROCESSES` | 1 | Parallel Xray processes in batch mode |
-| `XRAY_BATCH_PING_CONCURRENCY` | 500 | Async ping requests inside one chunk (10-1000) |
+| `XRAY_BATCH_PING_CONCURRENCY` | 200 | Async ping requests inside one chunk (10-1000) |
 | `XRAY_BATCH_STARTUP_DELAY_MS` | 200 | Delay before ping after Xray starts (ms) |
 | `XRAY_BATCH_PORT_RANGE_SIZE` | 2000 | Port range per chunk in batch mode |

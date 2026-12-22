@@ -581,11 +581,11 @@ fi
 
     cat >> "$ENV_FILE" << 'EOF'
 
-# === VPS Batch Tuning (1GB VPS) ===
-# One shared xray per chunk; 500 configs / 500 async pings / 200ms readiness.
+# === VPS Batch Tuning (1-core 1GB VPS) ===
+# One shared xray per chunk; 200 configs / 200 async pings / 200ms readiness.
 # Raise startup delay if the VPS refuses connections while xray is still binding:
-#XRAY_BATCH_SIZE=500
-#XRAY_BATCH_PING_CONCURRENCY=500
+#XRAY_BATCH_SIZE=200
+#XRAY_BATCH_PING_CONCURRENCY=200
 #XRAY_BATCH_STARTUP_DELAY_MS=200
 
 # === URL fetching ===

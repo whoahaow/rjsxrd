@@ -295,19 +295,23 @@ class TestConfigsThatFailAtConfigLoad:
     def test_a_trojan_without_flow_is_testable(self) -> None:
         assert _xray_incompatible_reason("trojan://pass@h.example.com:443?security=tls") == ""
 
-    @pytest.mark.parametrize("security", ["none", "NONE"])
+    @pytest.mark.parametrize("security", ["none", "NONE", "reality", ""])
     def test_a_trojan_without_tls_is_refused(self, security: str) -> None:
-        """xray v26.12.22 rejects public trojan outbounds without TLS at load."""
+        """xray v26.12.22 rejects trojan outbounds unless security is tls."""
         url = f"trojan://pw@1.2.3.4:443?security={security}"
 
-        assert "trojan without TLS" in _xray_incompatible_reason(url)
+        assert "trojan security must be tls" in _xray_incompatible_reason(url)
+
+    def test_a_trojan_with_a_literal_hash_before_at_is_refused(self) -> None:
+        url = "trojan://a#b@1.2.3.4:443?security=tls"
+
+        assert "unencoded # before @" in _xray_incompatible_reason(url)
 
     @pytest.mark.parametrize(
         "url",
         [
             "trojan://pw@1.2.3.4:443",
             "trojan://pw@1.2.3.4:443?security=tls",
-            "trojan://pw@1.2.3.4:443?security=reality",
         ],
     )
     def test_a_trojan_with_tls_security_is_testable(self, url: str) -> None:

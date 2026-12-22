@@ -124,21 +124,36 @@ def allocate_ports(
 ) -> list[int]:
     """Allocate up to ``count`` ports monotonically below ``port_limit``.
 
-    With a busy-port snapshot, candidates are skipped in memory. Without one,
-    each candidate is bind-probed (no SO_REUSEADDR) so a port in TIME_WAIT is
-    not handed to xray, which would fail to bind it.
+    With a busy-port snapshot, candidates are skipped in memory across the full
+    range and wrap back to ``XRAY_BASE_PORT`` when needed, so a long contiguous
+    block of TIME_WAIT ports never stalls allocation. Without one, each
+    candidate is bind-probed (no SO_REUSEADDR) so a port in TIME_WAIT is not
+    handed to xray, which would fail to bind it.
     """
     allocated: list[int] = []
+    if count <= 0:
+        return allocated
+    if busy_ports is not None:
+        from config.settings import XRAY_BASE_PORT
+
+        ranges = (
+            (base_port, port_limit),
+            (XRAY_BASE_PORT, min(base_port, port_limit)),
+        )
+        for start, end in ranges:
+            for port in range(start, end):
+                if port in busy_ports:
+                    continue
+                allocated.append(port)
+                if len(allocated) >= count:
+                    return allocated
+        return allocated
+
     port = base_port
     scanned = 0
     scan_limit = count + max_probe_attempts
     while port < port_limit and len(allocated) < count and scanned < scan_limit:
         scanned += 1
-        if busy_ports is not None:
-            if port not in busy_ports:
-                allocated.append(port)
-            port += 1
-            continue
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(0.1)

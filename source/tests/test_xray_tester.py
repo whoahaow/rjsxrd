@@ -267,10 +267,50 @@ class TestBatchConfigHelpers:
     """Port allocation and config-syntax validation stay bounded and offline."""
 
     def test_allocate_ports_stays_below_limit_and_skips_busy(self):
+        from config.settings import XRAY_BASE_PORT
         from utils.xray_helpers import allocate_ports
 
-        assert allocate_ports(31998, 5, 32000, 10, {31999}) == [31998]
+        assert allocate_ports(31998, 5, 32000, 10, {31999}) == [
+            31998,
+            *range(XRAY_BASE_PORT, XRAY_BASE_PORT + 4),
+        ]
         assert allocate_ports(25000, 3, 32000, 10, {25000, 25002}) == [25001, 25003, 25004]
+
+    def test_warning_prefix_does_not_hide_the_startup_failure(self, monkeypatch):
+        """A long deprecation-warning prefix must not truncate the real error away."""
+        import utils.xray_tester as xt
+
+        class FakeProcess:
+            pid = 424244
+
+            def poll(self):
+                return 1
+
+            def wait(self, timeout=None):
+                return 1
+
+        def fake_popen(cmd, **kwargs):
+            kwargs["stdout"].write(
+                b"[Warning] outbound protocol blackhole is deprecated\n" * 100
+                + b"Failed to start: infra/conf: trojan without TLS\n"
+            )
+            return FakeProcess()
+
+        monkeypatch.setattr(xt.subprocess, "Popen", fake_popen)
+        monkeypatch.setattr(xt, "_log_xray_error", lambda *a, **k: None)
+        from utils.xray_tester import XrayTester
+
+        tester = XrayTester(xray_path="/fake/xray")
+        config = {
+            "inbounds": [{"port": 1234, "protocol": "socks"}],
+            "outbounds": [{"tag": "proxy", "protocol": "freedom"}],
+        }
+
+        success, process, error = tester.start_xray_instance(config, 1234)
+
+        assert success is False and process is None
+        assert "Failed to start" in error
+        assert "Xray resource error" not in error
 
     def test_validate_config_syntax_uses_xray_test_mode(self, monkeypatch):
         import utils.xray_helpers as helpers

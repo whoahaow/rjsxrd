@@ -40,7 +40,7 @@
 Эти функции определены в `file_writer.py` и импортируются в `config_processor.py`:
 
 - `append_remark_suffix(config)` — добавляет `%20t.me%2Frjsxrd` к remark каждого конфига
-- `get_subscription_header(filename)` — генерирует subscription-заголовок (`#profile-title`, `#profile-update-interval: 48`, и т.д.)
+- `get_subscription_header(filename)` — генерирует subscription-заголовок (`#profile-title`, `#profile-update-interval: 48`, и т.д.); хвостовой `.txt` срезается из отображаемого названия
 - `split_configs_to_files(configs, dir, prefix, max=300)` — разделяет конфиги на номерные файлы (параллельная запись, до 8 workers)
 - `_write_config_chunk(args)` — module-level worker для параллельной записи chunk'ов
 

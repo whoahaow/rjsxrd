@@ -40,7 +40,7 @@ Classifies configs by protocol from the URL prefix and creates separate files wi
 These functions are defined in `file_writer.py` and imported into `config_processor.py`:
 
 - `append_remark_suffix(config)` — adds `%20t.me%2Frjsxrd` to each config's remark
-- `get_subscription_header(filename)` — generates the subscription header (`#profile-title`, `#profile-update-interval: 48`, etc.)
+- `get_subscription_header(filename)` — generates the subscription header (`#profile-title`, `#profile-update-interval: 48`, etc.); a trailing `.txt` is stripped from the display title
 - `split_configs_to_files(configs, dir, prefix, max=300)` — splits configs into numbered files (parallel writing, up to 8 workers)
 - `_write_config_chunk(args)` — module-level worker for parallel chunk writing
 

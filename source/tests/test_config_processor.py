@@ -98,14 +98,16 @@ class TestGetSubscriptionHeader:
         """Test basic subscription header."""
         header = get_subscription_header("all.txt")
 
-        assert "all.txt" in header
+        assert "#profile-title: all t.me/rjsxrd" in header
+        assert ".txt" not in header.splitlines()[0]
         assert "profile-title" in header.lower()
 
     def test_header_with_file_info(self):
         """Test header with file numbering info."""
         header = get_subscription_header("bypass-1.txt", current_file=1, total_files=5)
 
-        assert "bypass-1.txt" in header
+        assert "#profile-title: bypass-1-1/5 t.me/rjsxrd" in header
+        assert ".txt" not in header.splitlines()[0]
         assert "1" in header
         assert "5" in header
 

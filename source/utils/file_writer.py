@@ -28,10 +28,11 @@ def get_subscription_header(
     config_count: int = 0,
 ) -> str:
     """Generate subscription header for a file."""
+    title_name = filename[:-4] if filename.lower().endswith(".txt") else filename
     if current_file and total_files:
-        title = f"{filename}-{current_file}/{total_files} t.me/rjsxrd"
+        title = f"{title_name}-{current_file}/{total_files} t.me/rjsxrd"
     else:
-        title = f"{filename} t.me/rjsxrd"
+        title = f"{title_name} t.me/rjsxrd"
 
     lines = [
         f"#profile-title: {title}",

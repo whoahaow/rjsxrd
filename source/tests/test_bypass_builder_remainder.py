@@ -64,6 +64,8 @@ class TestBypassRemainderAndPingOrder:
         b1 = _read_bases(tmp_path / "bypass" / "bypass-1.txt")
         b2 = _read_bases(tmp_path / "bypass" / "bypass-2.txt")
         ball = _read_bases(all_path)
+        header = (tmp_path / "bypass" / "bypass-1.txt").read_text(encoding="utf-8").splitlines()[0]
+        assert header == "#profile-title: bypass-1 t.me/rjsxrd"
         assert len(b1) == 300
         assert len(b2) == 100
         assert len(ball) == 400

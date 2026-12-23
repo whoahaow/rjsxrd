@@ -56,14 +56,15 @@ def _write_sealed_chunk(
 
     chunk.sort(key=lambda x: x[0])
     chunk_urls = [u for _, u in chunk]
-    filename = f"{prefix}-{file_idx + 1}.txt"
+    title = f"{prefix}-{file_idx + 1}"
+    filename = f"{title}.txt"
     local_path = path_in_output(output_dir, prefix, filename)
     remote_path = f"githubmirror/{prefix}/{filename}"
     try:
         write_configs_file(
             local_path,
             chunk_urls,
-            get_subscription_header(filename, config_count=len(chunk_urls)),
+            get_subscription_header(title, config_count=len(chunk_urls)),
         )
         if sealed_keys is not None:
             for url in chunk_urls:

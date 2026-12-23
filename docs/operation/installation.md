@@ -92,6 +92,8 @@ python main.py --use-git --no-proxy-check
 2. Скрипт установит Python, зависимости, Xray-core и настроит cron
 3. Cron-запуск: `python main.py --use-git --no-proxy-check` каждый час
 
+Юнит `rjsxrd.service` работает с `PrivateTmp=true`, `NoNewPrivileges=true`, `ProtectSystem=strict`, `ReadWritePaths=/opt/rjsxrd /var/log/rjsxrd` и `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`; `ProtectHome` не задан, чтобы SSH-ключи и gitconfig пользователя сервиса продолжали работать.
+
 **Примечание:** GitHub Actions используется как резервный канал (каждые 2 дня). Основной pipeline работает на VPS.
 
 **Ссылки по теме:**

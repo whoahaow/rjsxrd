@@ -76,7 +76,7 @@ main.py                          # Точка входа, CLI, оркестра�
   │   ├── benchmark_configs.py
   │   ├── test_telegram_proxies.py
   │   └── setup-vps.sh
-  └── tests/                     # 1569 тестов в 46 файлах
+  └── tests/                     # 1586 тестов в 46 файлах
 ```
 
 ## Пайплайн обработки

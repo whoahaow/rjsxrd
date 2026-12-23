@@ -1,6 +1,7 @@
 """Tests for security_filter.py — security checks for VPN configs."""
 
 import base64
+import json
 
 import pytest
 
@@ -235,8 +236,9 @@ class TestShadowsocksCipherAllowlist:
     `cipherFromString` in xray's `infra/conf/shadowsocks.go` is a switch, so any
     name outside it becomes CipherType_UNKNOWN and the client builder returns
     "unknown cipher method" — a config-load failure, not a slow handshake. The
-    accepted spellings below are the switch's own cases (checked at v26.3.27),
-    including the `aead_*` aliases it lists next to each real name.
+    accepted spellings below are the switch's own cases (checked at v26.12.22),
+    including the `aead_*` aliases it lists next to each real name; `none`/`plain`
+    are not in the switch at all.
     """
 
     @pytest.mark.parametrize(
@@ -255,8 +257,6 @@ class TestShadowsocksCipherAllowlist:
             "2022-blake3-aes-128-gcm",
             "2022-blake3-aes-256-gcm",
             "2022-blake3-chacha20-poly1305",
-            "none",
-            "plain",
         ],
     )
     def test_a_method_xray_names_is_accepted(self, method):
@@ -272,6 +272,8 @@ class TestShadowsocksCipherAllowlist:
             "rc4-md5",
             "table",
             "sodium:chacha20",
+            "none",
+            "plain",
             "",
         ],
     )
@@ -290,16 +292,18 @@ class TestShadowsocksCipherAllowlist:
     def test_case_and_surrounding_space_are_normalised(self):
         assert is_xray_cipher("  AES-256-GCM ") is True
 
-    def test_a_plaintext_method_loads_so_the_security_filter_has_to_flag_it(self):
-        """`none` and `plain` are xray-compatible *and* insecure.
+    def test_a_plaintext_method_is_not_xray_loadable_and_is_flagged(self):
+        """`none` and `plain` encrypt nothing and fail xray's cipher switch.
 
-        The two filters answer different questions, so both have to say something
-        here: if this check ever returns False an unencrypted tunnel is treated as
-        encrypted and reaches the secure files.
+        Both filters have to say something here: the compatibility filter refuses
+        them before xray loads them, and the security filter flags them so they
+        cannot reach the secure files either way.
         """
         assert has_insecure_setting("ss://none:somepassword@h.example.com:443") is True
         assert has_insecure_setting("ss://plain:somepassword@h.example.com:443") is True
         assert has_insecure_setting("ss://aes-256-gcm:somepassword@h.example.com:443") is False
+        assert is_xray_cipher("none") is False
+        assert is_xray_cipher("plain") is False
 
     def test_an_unloadable_cipher_is_not_a_security_verdict(self):
         """`aes-192-gcm` has no known weakness; xray just cannot read it.
@@ -507,3 +511,87 @@ class TestParameterBoundaries:
     def test_allow_insecure_is_read_as_a_parameter(self):
         assert has_insecure_setting("vless://uuid@host:443?allowInsecure=1&security=tls") is True
         assert has_insecure_setting("vless://uuid@host:443#allowInsecure=1x?security=tls") is False
+
+
+class TestSecurityHardeningRules:
+    """Protocol-version compatibility and encryption exceptions added by hardening."""
+
+    @pytest.mark.parametrize("method", ["none", "plain"])
+    def test_ssr_plaintext_methods_are_insecure(self, method):
+        raw = f"host.example:443:origin:{method}:plain:cGFzc3c"
+        payload = base64.b64encode(raw.encode()).decode()
+        assert has_insecure_setting(f"ssr://{payload}") is True
+
+    def test_vless_native_encryption_without_tls_is_accepted(self):
+        url = "vless://uuid@host:443?encryption=mlkem768x25519plus.native/x25519"
+        assert has_insecure_setting(url) is False
+        assert has_insecure_setting(url + "&security=none") is False
+
+    def test_vless_without_tls_or_native_encryption_is_flagged(self):
+        assert has_insecure_setting("vless://uuid@host:443?encryption=") is True
+        assert has_insecure_setting("vless://uuid@host:443?encryption=mlkem768x25519plus") is True
+        assert has_insecure_setting("vless://uuid@host:443") is True
+
+    def test_ss_2022_multikey_aes_is_accepted(self):
+        key16 = base64.b64encode(b"\x01" * 16).decode()
+        key16_b = base64.b64encode(b"\x02" * 16).decode()
+        key32 = base64.b64encode(b"\x03" * 32).decode()
+        key32_b = base64.b64encode(b"\x04" * 32).decode()
+        assert (
+            has_insecure_setting(f"ss://2022-blake3-aes-128-gcm:{key16}:{key16_b}@host:443")
+            is False
+        )
+        assert (
+            has_insecure_setting(f"ss://2022-blake3-aes-256-gcm:{key32}:{key32_b}@host:443")
+            is False
+        )
+
+    def test_ss_2022_multikey_chacha_and_empty_segment_are_rejected(self):
+        key32 = base64.b64encode(b"\x03" * 32).decode()
+        key32_b = base64.b64encode(b"\x04" * 32).decode()
+        assert (
+            has_insecure_setting(f"ss://2022-blake3-chacha20-poly1305:{key32}:{key32_b}@host:443")
+            is True
+        )
+        assert (
+            has_insecure_setting(
+                f"ss://2022-blake3-aes-128-gcm:{base64.b64encode(b'x' * 16).decode()}:@host:443"
+            )
+            is True
+        )
+
+    def test_hysteria2_insecure_with_valid_pin_is_accepted(self):
+        pin = "ab" * 32
+        assert (
+            has_insecure_setting(f"hysteria2://token@host:443?insecure=1&pinSHA256={pin}") is False
+        )
+        assert (
+            has_insecure_setting(f"hy2://token@host:443?allowInsecure=1&pinSHA256={pin}") is False
+        )
+
+    def test_hysteria2_insecure_without_or_malformed_pin_is_flagged(self):
+        assert has_insecure_setting("hysteria2://token@host:443?insecure=1") is True
+        assert has_insecure_setting("hy2://token@host:443?insecure=1&pinSHA256=deadbeef") is True
+
+    @pytest.mark.parametrize("scy", ["none", "zero"])
+    def test_vmess_none_security_inside_tls_is_accepted(self, scy):
+        for tls in ("tls", "reality"):
+            cfg = json.dumps(
+                {
+                    "add": "host",
+                    "port": 443,
+                    "id": "uuid",
+                    "aid": "0",
+                    "scy": scy,
+                    "tls": tls,
+                }
+            )
+            encoded = base64.b64encode(cfg.encode()).decode()
+            assert has_insecure_setting(f"vmess://{encoded}") is False
+
+    def test_vmess_none_security_without_tls_is_flagged(self):
+        cfg = json.dumps(
+            {"add": "host", "port": 443, "id": "uuid", "aid": "0", "scy": "none", "tls": "none"}
+        )
+        encoded = base64.b64encode(cfg.encode()).decode()
+        assert has_insecure_setting(f"vmess://{encoded}") is True

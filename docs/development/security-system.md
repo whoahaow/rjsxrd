@@ -12,7 +12,7 @@
 
 | Проверка | Параметр | Причина |
 |----------|----------|---------|
-| Отключение TLS | `security=none` | Трафик не шифруется |
+| Отключение TLS | `scy`/`security` = `none`/`zero` без внешнего `tls` | Трафик не шифруется; внутри `tls`/`reality` его шифрует транспорт |
 | Принудительный insecure | `insecure=true`, `allowInsecure=true` | Сертификат не проверяется |
 | Устаревший режим | `alterId`/`aid` > 0 | Узел живёт на deprecated MD5 id-cycle. У `VMessAccount` в xray нет поля `alterId` (читаются только `id`/`security`/`experiments`), поэтому верификатор значение игнорирует и соединяется с нулевым числом alter ID — правило оценивает развёртывание, а не handshake |
 
@@ -22,7 +22,9 @@
 
 | Проверка | Параметр | Причина |
 |----------|----------|---------|
+| Без шифрования | `security=none` без нативного шифрования | Трафик открыт |
 | Без шифрования | `encryption=none` (без TLS/Reality) | Трафик открыт |
+| Нативное шифрование | `encryption=mlkem768x25519plus.*` | Шифрует без TLS; допускается даже с `security=none` |
 | Insecure | `allowInsecure=true`, `insecure=true` | TLS-сертификат не проверяется |
 
 Парсер Reality: требует одновременного наличия `sni` и `publicKey`.
@@ -40,30 +42,30 @@
 | Проверка | Критерий |
 |----------|----------|
 | Слабый шифр | Единый список в `security_filter.py` — `rc4`, `des`, `rc4-md5`, все `aes-*-cfb`/`-cfb8`/`-cfb1`/`-ctr`, `bf-cfb`, `camellia-*-cfb`, `cast5-cfb`, `des-cfb`, `idea-cfb`, `rc2-cfb`, `seed-cfb`, `salsa20`, `chacha20`, `xsalsa20`, `xchacha20` и др. |
-| Метод без шифрования | `none` или `plain` — xray их загружает, и загружает туннель без шифрования |
+| Метод без шифрования | `none` или `plain` — загрузчик xray их отклоняет (`unknown cipher method`), и шифрования в них нет; оба фильтра их отклоняют/помечают |
 | Пустой пароль | Длина пароля = 0 |
 | Плагин | Любой plugin-параметр (не поддерживаются) |
-| **2022 длина ключа** | Base64-ключ для `2022-blake3-aes-128-gcm` должен декодиться в 16 байт, для `2022-blake3-aes-256-gcm` и `2022-blake3-chacha20-poly1305` — в 32 байта. Multi-key формат `key1:key2` (3x-ui) пропускается — это фича Xray-core, не ошибка. |
+| **2022 длина ключа** | Каждый `:`-сегмент ключа для `2022-blake3-aes-128-gcm` должен декодиться в 16 байт, для `2022-blake3-aes-256-gcm` и `2022-blake3-chacha20-poly1305` — в 32 байта. Multi-key `key1:key2` допустим для AES-128/256 (каждый сегмент проверяется); `2022-blake3-chacha20-poly1305` multi-key отклоняет. Пустые или неверной длины сегменты отклоняются. |
 
 **Шифры, которые загружает xray** — `SS_XRAY_CIPHERS`, то есть случаи `cipherFromString`
-из `infra/conf/shadowsocks.go` (проверено на v26.3.27):
+из `infra/conf/shadowsocks.go` (проверено на v26.12.22):
 
 ```
 aes-128-gcm, aead_aes_128_gcm, aes-256-gcm, aead_aes_256_gcm,
 chacha20-poly1305, chacha20-ietf-poly1305, aead_chacha20_poly1305,
 xchacha20-poly1305, xchacha20-ietf-poly1305, aead_xchacha20_poly1305,
 2022-blake3-aes-128-gcm, 2022-blake3-aes-256-gcm,
-2022-blake3-chacha20-poly1305, none, plain
+2022-blake3-chacha20-poly1305
 ```
 
 Всё остальное — `unknown cipher method`, то есть падение при загрузке конфига,
 поэтому `utils/xray_compat.py` отклоняет такой URL до верификации, а не теряет
-вместе с ним всю пачку в batch-режиме. `none` и `plain` в список включены
-намеренно: загрузить их xray может, и ловить их должна проверка безопасности, а
-не проверка совместимости.
+вместе с ним всю пачку в batch-режиме. `none` и `plain` в переключателе
+отсутствуют: xray падает на них при загрузке, а проверка безопасности
+дополнительно помечает их как нешифрованные.
 
-`SS_SECURE_CIPHERS` — это `SS_XRAY_CIPHERS` минус два метода без шифрования.
-Наборы лежат в `source/utils/security_filter.py` и читаются через
+`SS_SECURE_CIPHERS` — это `SS_XRAY_CIPHERS` минус два метода без шифрования (сегодня
+это тот же набор). Наборы лежат в `source/utils/security_filter.py` и читаются через
 `is_xray_cipher()` в `protocol_parsers.py`, `vpn_config.py` и `xray_compat.py`;
 `xray_tester.py` ничего из этого не импортирует и делегирует парсерам. Оба
 парсера — и typed, и legacy — приводят метод к нижнему регистру: xray ищет
@@ -119,7 +121,7 @@ payload и именем после `#` считался безопасным. Э
 
 ### Hysteria
 
-- Hysteria2: верифицируется outbound'ом `hysteria` с `version: 2`, TLS обязателен. Узел с `insecure=1` без `pinSHA256` отклоняется до верификации: xray убрал `allowInsecure`, проверять такой конфиг нечем. `pinSHA256`, который не является 32 байтами hex, отклоняется тоже — xray выкидывает из него двоеточия, декодирует как hex и падает на загрузке конфига, а не на handshake
+- Hysteria2: верифицируется outbound'ом `hysteria` с `version: 2`, TLS обязателен. `insecure=1`/`allowInsecure=1` допускается только в паре с валидным 32-байтным `pinSHA256` (64 hex-символа, двоеточия игнорируются): проверка безопасности такую пару не помечает, а `xray_compat.py` отклоняет `insecure=1` без валидного pin и отклоняет некорректный pin — xray убрал `allowInsecure`, а короткий pin валит загрузку конфига, а не handshake
 - Hysteria v1: не верифицируется — xray отвергает `version != 2` на загрузке конфига, поэтому `utils/xray_compat.py` отклоняет такие URL с этой причиной
 
 ### Общие проверки
@@ -132,7 +134,7 @@ verify=0 | verify=false | insecure=1/true/yes/on
 
 ### Проверки без TLS
 
-Для VLESS без TLS/Reality: если конфиг `vless://` не содержит ни `security=tls`, ни `security=reality`, он считается небезопасным (plaintext трафик).
+Для VLESS без TLS/Reality: если конфиг `vless://` не содержит ни `security=tls`, ни `security=reality`, он считается небезопасным (plaintext трафик), если только не несёт нативное шифрование (`encryption=mlkem768x25519plus.*`). `security=none` также допускается только с таким значением `encryption`.
 
 ## SNI/CIDR-фильтрация
 

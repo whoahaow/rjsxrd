@@ -50,6 +50,7 @@ from config.settings import (
     XRAY_PROCESS_KILL_TIMEOUT,
     XRAY_STARTUP_TIMEOUT,
 )
+from fetchers.destination_guard import is_blocked_proxy_address
 from utils import protocol_parsers
 from utils.logger import log
 from utils.managed_process import ManagedProcess
@@ -275,6 +276,9 @@ class XrayTester:
         """Create Xray config with single inbound + single outbound."""
         outbound = self._url_to_outbound(url, "proxy")
         if not outbound:
+            return None
+        settings = outbound.get("settings") or {}
+        if is_blocked_proxy_address(settings.get("address")):
             return None
         self._apply_fragment(outbound)
 
@@ -523,6 +527,9 @@ class XrayTester:
                 if not settings.get("address") or not settings.get("port"):
                     skipped_urls.append((url, "Missing flat address/port"))
                     continue
+                if is_blocked_proxy_address(settings.get("address")):
+                    skipped_urls.append((url, "Blocked proxy address"))
+                    continue
 
                 # Check VLESS/VMess flat credentials (xray v26.12.22)
                 if protocol in ("vless", "vmess") and not settings.get("id"):
@@ -550,7 +557,7 @@ class XrayTester:
                 "listen": "127.0.0.1",
                 "port": port,
                 "protocol": "mixed",
-                "settings": {"auth": "noauth", "udp": True},
+                "settings": {"auth": "noauth", "udp": False},
             }
             config["inbounds"].append(inbound)
             config["outbounds"].append(outbound)

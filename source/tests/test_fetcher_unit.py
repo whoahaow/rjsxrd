@@ -40,10 +40,10 @@ from fetchers.fetcher import (
     _extract_status,
     _fetch_via_api,
     _get_env_proxy,
-    _is_blocked_address,
     _is_destination_allowlisted,
     build_session,
     fetch_data,
+    is_blocked_address,
     report_insecure_fetches,
 )
 from utils.logger import LOGS_BY_FILE
@@ -675,7 +675,7 @@ class TestBlockedAddresses:
     )
     def test_this_answer_is_refused(self, address):
         """Blocked, not "handled elsewhere": the guard is the only gate."""
-        assert _is_blocked_address(address) is True
+        assert is_blocked_address(address) is True
 
     @pytest.mark.parametrize(
         "address",
@@ -683,7 +683,7 @@ class TestBlockedAddresses:
     )
     def test_a_globally_routable_answer_is_not_refused(self, address):
         """A subscription host is a public host; the guard must not block one."""
-        assert _is_blocked_address(address) is False
+        assert is_blocked_address(address) is False
 
 
 class TestDestinationGuard:

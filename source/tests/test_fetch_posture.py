@@ -332,6 +332,27 @@ class TestARefusalIsAnOutcomeOfItsOwn:
         assert result.text == ""
         assert DESTINATION_REFUSALS.snapshot().destinations == ((REDIRECT_HOST, LOOPBACK_ADDRESS),)
 
+    @pytest.mark.parametrize(
+        "target",
+        ["http://127.0.0.1/private", "http://169.254.169.254/latest/meta-data/"],
+    )
+    def test_a_redirect_to_a_refused_destination_is_refused_before_following(
+        self, target: str
+    ) -> None:
+        session = MagicMock()
+        redirect = _response(url=SOURCE_URL)
+        redirect.status_code = 302
+        redirect.headers = {"Location": target}
+        session.get.return_value = redirect
+
+        result = fetch_data(SOURCE_URL, session=session)
+
+        assert result.success is False
+        assert result.text == ""
+        assert session.get.call_count == 1
+        assert session.get.call_args.kwargs["allow_redirects"] is False
+        assert "refused" in result.error
+
 
 class TestAddressWrappers:
     """A translation prefix is only as public as the address it carries.

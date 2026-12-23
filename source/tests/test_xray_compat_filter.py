@@ -295,12 +295,25 @@ class TestConfigsThatFailAtConfigLoad:
     def test_a_trojan_without_flow_is_testable(self) -> None:
         assert _xray_incompatible_reason("trojan://pass@h.example.com:443?security=tls") == ""
 
-    @pytest.mark.parametrize("security", ["none", "NONE", "reality", ""])
+    @pytest.mark.parametrize("security", ["none", "NONE", ""])
     def test_a_trojan_without_tls_is_refused(self, security: str) -> None:
-        """xray v26.12.22 rejects trojan outbounds unless security is tls."""
+        """Explicit none/empty security is a load failure on public trojan hosts."""
         url = f"trojan://pw@1.2.3.4:443?security={security}"
 
         assert "trojan security must be tls" in _xray_incompatible_reason(url)
+
+    def test_a_trojan_with_valid_reality_is_testable(self) -> None:
+        url = f"trojan://pw@1.2.3.4:443?security=reality&pbk={PBK}"
+
+        assert _xray_incompatible_reason(url) == ""
+
+    def test_a_trojan_reality_without_a_valid_pbk_is_refused(self) -> None:
+        assert "trojan reality requires" in _xray_incompatible_reason(
+            "trojan://pw@1.2.3.4:443?security=reality"
+        )
+        assert "reality publicKey" in _xray_incompatible_reason(
+            "trojan://pw@1.2.3.4:443?security=reality&pbk=short"
+        )
 
     def test_a_trojan_with_a_literal_hash_before_at_is_refused(self) -> None:
         url = "trojan://a#b@1.2.3.4:443?security=tls"
@@ -506,9 +519,8 @@ class TestTheShadowsocksCipherAllowlist:
     `aes-192-gcm` (a real AEAD cipher the switch omits), and whatever a failed
     base64 read leaves behind — so the rule is an allowlist read off
     `cipherFromString` in `infra/conf/shadowsocks.go` rather than a list of
-    known-bad names. `none` and `plain` are loadable and therefore absent here:
-    their problem is the missing encryption, and
-    `has_insecure_setting()` is what has to catch them.
+    known-bad names. `none` and `plain` are not in that switch either, so they
+    are refused here and also flagged by `has_insecure_setting()`.
     """
 
     @pytest.mark.parametrize(
@@ -519,8 +531,6 @@ class TestTheShadowsocksCipherAllowlist:
             "chacha20-ietf-poly1305",
             "xchacha20-poly1305",
             "2022-blake3-aes-256-gcm",
-            "none",
-            "plain",
         ],
     )
     def test_a_cipher_xray_loads_is_testable(self, cipher: str) -> None:
@@ -535,6 +545,8 @@ class TestTheShadowsocksCipherAllowlist:
             "aes-192-gcm",
             "2022-blake3-aes-192-gcm",
             "table",
+            "none",
+            "plain",
         ],
     )
     def test_a_cipher_xray_does_not_load_is_refused_by_name(self, cipher: str) -> None:
@@ -562,7 +574,7 @@ class TestTheShadowsocksCipherAllowlist:
             ("rc4-md5", "unknown shadowsocks cipher: rc4-md5"),
             ("aes-192-gcm", "unknown shadowsocks cipher: aes-192-gcm"),
             ("aes-256-gcm", ""),
-            ("none", ""),  # loads in xray; calling it insecure is the other filter's job
+            ("none", "unknown shadowsocks cipher: none"),
         ):
             blob = base64.b64encode(f"{cipher}:secretpw@h.example.com:443".encode()).decode()
 

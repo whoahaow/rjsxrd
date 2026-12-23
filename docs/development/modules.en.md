@@ -55,7 +55,7 @@ These functions are defined in `file_writer.py` and imported into `config_proces
 - `build_session()` — creates a session with a proxy from `--proxy` or the `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` environment
 - retry: up to 3 attempts (default) with a 1s wait between them on transient failures (non-retryable HTTP codes `400`/`401`/`403`/`404`/`410`/`429` stop immediately without retrying), and every attempt is the same request as the URL spells it, certificate checked when it is https — a failure is retried, not relaxed. Timeout 90 s (configurable via `FETCH_TIMEOUT`, `FETCH_CONNECT_TIMEOUT=10`, `FETCH_LOW_SPEED_LIMIT=5120`, `FETCH_LOW_SPEED_TIME=15`, `FETCH_MAX_ATTEMPTS`). For GitHub URLs, raw is tried first and `api.github.com` runs only as fallback on failure (not on 400/401/404/410/429). `ALLOW_TLS_DOWNGRADE=1` brings back the older ladder (attempt 2 without the certificate check, attempt 3 over plaintext HTTP), which on a network that interferes with TLS is what keeps the fetch yield up. What it buys and what it risks is in [SECURITY.md](../../SECURITY.md)
 - every downgrade is visible and counted: `_log_downgrade()` writes the host and the attempt number to the log, the `INSECURE_FETCHES` counter accumulates attempts and hosts, and `report_insecure_fetches()` prints the total at the end of a run next to the URL health report. The client's unverified-request warning is silenced only around the insecure attempt itself, not for the whole process (`_silence_client_tls_warning`). `ALLOW_TLS_DOWNGRADE=1` brings attempts 2 and 3 back; without it nothing downgrades, and the run's report names the policy that ran. A source that fails its verified attempts is a failure of the source: it ages toward removal from `URLS.txt` like any unreachable one. The outcomes that say nothing about a source are the ones where no request left the process — a call that asked for no attempt carries `RUN_CONDITION_PREFIX`, is counted by `RUN_CONDITIONS` and named in the run's report (`report_run_conditions()`), and the URL is not aged for it
-- private addresses are not fetched: `_destination_refusal()` checks the **resolved** address rather than the URL text before connecting; a body that arrives after a redirect from a refused address is discarded; and a refusal is a reported error with a warning, never an empty successful result. The only exception is the explicit `FETCH_PRIVATE_ALLOWLIST` (empty by default): an IP literal, a CIDR, or `host` / `host:port`, with a v6 host bracketed the way a URL writes it (`[::1]`, `[::1]:1080`) — and an entry that covers a whole address family (`0.0.0.0/0`, `::/0`) is refused when the setting is read, because that entry switches the guard off rather than widening it. A port-qualified entry covers the port the request will use and no other. A refusal is counted apart from dead sources: `fetchers/destination_guard.py` keeps the `DESTINATION_REFUSALS` counter, and `report_destination_refusals()` (called from `report_fetch_security()` at the end of a run) names each refused host and address. `utils/url_stats.py` recognizes a refusal by the `DESTINATION_REFUSAL_PREFIX` marker from `utils/fetch_outcomes.py` and does **not** raise the URL's failure count: a source refused three times running stays in `URLS.txt` and is named in every run's report, and only three real fetch failures remove the line. An address inside a translation prefix is judged by what it carries: `is_global` reports the whole NAT64 well-known prefix (`64:ff9b::/96`) as global, so `64:ff9b::7f00:1` is 127.0.0.1 in a v6 costume and the metadata endpoint encodes the same way. The carried address is read out of it per RFC 6052 (NAT64), RFC 3056 (`2002::/16`, 6to4) and for the deprecated `::a.b.c.d` form, and the unwrapping only **adds** refusals: a range the plain rule already fails as a whole (such as `64:ff9b:1::/48`, or all of `2002::/16`) stays refused, so nothing that was allowed before is admitted now
+- private addresses are not fetched: `_destination_refusal()` checks the **resolved** address rather than the URL text before connecting; redirects are followed manually with `allow_redirects=False` (max 5 hops, `http`/`https` scheme only), each hop's `Location` is validated by `_destination_refusal()` **before** the next request is made, and the final response URL is checked again; a refusal is a reported error with a warning, never an empty successful result. The GitHub token header is recomputed per hop so a redirect cannot carry it to a non-GitHub host. The only exception is the explicit `FETCH_PRIVATE_ALLOWLIST` (empty by default): an IP literal, a CIDR, or `host` / `host:port`, with a v6 host bracketed the way a URL writes it (`[::1]`, `[::1]:1080`) — and an entry that covers a whole address family (`0.0.0.0/0`, `::/0`) is refused when the setting is read, because that entry switches the guard off rather than widening it. A port-qualified entry covers the port the request will use and no other. A refusal is counted apart from dead sources: `fetchers/destination_guard.py` keeps the `DESTINATION_REFUSALS` counter, and `report_destination_refusals()` (called from `report_fetch_security()` at the end of a run) names each refused host and address. `utils/url_stats.py` recognizes a refusal by the `DESTINATION_REFUSAL_PREFIX` marker from `utils/fetch_outcomes.py` and does **not** raise the URL's failure count: a source refused three times running stays in `URLS.txt` and is named in every run's report, and only three real fetch failures remove the line. An address inside a translation prefix is judged by what it carries: `is_global` reports the whole NAT64 well-known prefix (`64:ff9b::/96`) as global, so `64:ff9b::7f00:1` is 127.0.0.1 in a v6 costume and the metadata endpoint encodes the same way. The carried address is read out of it per RFC 6052 (NAT64), RFC 3056 (`2002::/16`, 6to4) and for the deprecated `::a.b.c.d` form, and the unwrapping only **adds** refusals: a range the plain rule already fails as a whole (such as `64:ff9b:1::/48`, or all of `2002::/16`) stays refused, so nothing that was allowed before is admitted now
 - `fetch_data()` accepts `token` — the `Authorization: token <token>` header goes only to the hosts in `GITHUB_TOKEN_HOSTS` (`github.com`, `raw.githubusercontent.com`, `api.github.com`, the last being what the API fallback requests), compared against the URL's **hostname**, so a GitHub name in a path or a query string receives nothing. This raises GitHub limits from ~60/h to 5000/h
 - `_extract_status(exc)` — extracts the HTTP status from different exception types
 
@@ -191,18 +191,20 @@ Parallel (8 workers) filtering via `has_insecure_setting()`.
 
 Moved out of `file_utils.py`. Contains:
 
-- **`has_insecure_setting(config_line) -> bool`** — checks one config for insecure parameters. Protected by `lru_cache` (65536 entries). The internal per-protocol logic is described in [Security system](security-system.en.md). Includes key length validation for 2022-blake3 ciphers (`_SS_2022_KEY_LENGTHS`).
+- **`has_insecure_setting(config_line) -> bool`** — checks one config for insecure parameters. Protected by `lru_cache` (65536 entries). The internal per-protocol logic is described in [Security system](security-system.en.md). Includes per-segment key validation for 2022-blake3 ciphers (`_SS_2022_KEY_LENGTHS`), native VLESS encryption acceptance, pinned Hysteria2 insecure acceptance, and VMess `scy` only rejected outside TLS.
 - **`filter_secure_configs(configs) -> list`** — parallel filtering via ProcessPoolExecutor (8 workers).
-- **`SS_XRAY_CIPHERS` / `SS_WEAK_CIPHERS` / `SS_PLAINTEXT_CIPHERS` / `SS_SECURE_CIPHERS`** — the single source of truth for Shadowsocks ciphers: what xray loads, what counts as weak, what means "no encryption". `SS_SECURE_CIPHERS` is derived from the first two. Read by `protocol_parsers.py`, `vpn_config.py` and `xray_compat.py` through `is_xray_cipher()`.
-- **`is_xray_cipher(method) -> bool`** — true for the methods `cipherFromString` in xray knows; anything else is `unknown cipher method` there, which fails the config load.
+- **`SS_XRAY_CIPHERS` / `SS_WEAK_CIPHERS` / `SS_PLAINTEXT_CIPHERS` / `SS_SECURE_CIPHERS`** — the single source of truth for Shadowsocks ciphers: what xray loads, what counts as weak, what means "no encryption". `none`/`plain` are not in `SS_XRAY_CIPHERS` (xray rejects them at load); `SS_SECURE_CIPHERS` is derived by subtracting the plaintext set. Read by `protocol_parsers.py`, `vpn_config.py` and `xray_compat.py` through `is_xray_cipher()`.
+- **`is_xray_cipher(method) -> bool`** — true for the methods `cipherFromString` in xray knows; anything else (including `none`/`plain`) is `unknown cipher method` there, which fails the config load.
 - **`extract_ss_credentials(config_line) -> tuple | None`** — one decoder for the four encodings in circulation (`method:pass@host`, `b64(method:pass)@host`, `b64(method:pass@host:port)` where the address sits inside the token, and the SSR payload), so the parsers and both filters read the same method. `None` means "no verdict", not "insecure" — which is exactly why the third form had to be added: a cipher nobody reads is a cipher recorded as clean.
-- **`_SS_2022_KEY_LENGTHS`** — mapping of 2022-blake3 ciphers to the expected key length (16/32 bytes); it is also the list of 2022 methods xray accepts.
+- **`_SS_2022_KEY_LENGTHS`** — mapping of 2022-blake3 ciphers to the expected key length (16/32 bytes); multi-key passwords are split on `:`, each segment validated, and multi-key is rejected for `2022-blake3-chacha20-poly1305`.
 
 ## xray_tester.py — verification via Xray-core
 
 ### `test_batch(configs) -> list`
 
 Concurrent testing of a batch of configs.
+
+Outbound proxy `settings.address` is checked with `destination_guard.is_blocked_proxy_address()` (literal IPs via the public `is_blocked_address()` guard plus local hostnames, no DNS lookup) before an outbound is added; batch `mixed` inbounds set `udp: false`.
 
 **Per-config pipeline:**
 1. `_quick_validate_url()` — quick URL validation
@@ -280,18 +282,18 @@ for the same reason instead of reporting a parse failure.
 Refused are the configs that parse and then fail when xray loads the JSON: a dead
 UUID, a garbage `encryption=` value, a VLESS `flow=` outside the three xray
 switches on, a non-empty `flow=` on trojan, trojan with an explicit `security`
-other than `tls` (`security=reality`, `security=`, or any other value), or a
-literal `#` before `@`, hysteria v1, Hysteria2 with
-`insecure=1` and no `pinSHA256` or with a pin that is not 32 bytes of hex, a
-`type=` the transport builder cannot resolve (the deleted `h2`, `h3`, `http`,
-`quic` and every unregistered name — but not `splithttp` or `mkcp`, which are
-aliases it does resolve), an unknown stream `security=`, a Shadowsocks or SSR
-cipher outside `SS_XRAY_CIPHERS`, and a Reality `pbk`/`sid` the client builder's
-decoders reject. In batch mode one xray process carries up to `XRAY_BATCH_SIZE`
-configs, so a failed load costs the whole chunk — which is why the check reads the
-URL before anything is built. `none` and `plain` mark where the two filters part:
-`xray_compat.py` refuses what xray cannot load, `security_filter.py` flags what it
-loads with no encryption.
+other than `tls`/`reality` (`security=none`, `security=`, or any other value),
+trojan `security=reality` missing a valid 43-character `pbk`, or a literal `#`
+before `@`, hysteria v1, Hysteria2 with `insecure=1` and no `pinSHA256` or with a
+pin that is not 32 bytes of hex, a `type=` the transport builder cannot resolve
+(the deleted `h2`, `h3`, `http`, `quic` and every unregistered name — but not
+`splithttp` or `mkcp`, which are aliases it does resolve), an unknown stream
+`security=`, a Shadowsocks or SSR cipher outside `SS_XRAY_CIPHERS` (including
+`none`/`plain`), and a Reality `pbk`/`sid` the client builder's decoders reject.
+In batch mode one xray process carries up to `XRAY_BATCH_SIZE` configs, so a
+failed load costs the whole chunk — which is why the check reads the URL before
+anything is built. `xray_compat.py` refuses what xray cannot load, while
+`security_filter.py` also flags plaintext methods and insecure flags.
 
 Not refused: Hysteria2 — xray added that outbound in v26.1.13 and a fresh install fetches
 `releases/latest` (or `XRAY_VERSION`), so refusing it discards configs xray loads and connects with. Reality

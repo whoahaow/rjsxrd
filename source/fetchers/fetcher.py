@@ -11,7 +11,7 @@ import warnings
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 from curl_cffi.curl import CurlOpt
@@ -28,8 +28,8 @@ from config.settings import (
     GITHUB_API_FALLBACK,
 )
 from fetchers.destination_guard import (
-    _is_blocked_address,
     _is_destination_allowlisted,
+    is_blocked_address,
     refusal_reason,
     report_destination_refusals,
 )
@@ -337,7 +337,7 @@ def _destination_refusal(url: str, allowlist: Sequence[str]) -> str | None:
             return None
 
     for address in addresses:
-        if not _is_blocked_address(address):
+        if not is_blocked_address(address):
             continue
         if _is_destination_allowlisted(host, port, address, allowlist):
             continue
@@ -348,11 +348,10 @@ def _destination_refusal(url: str, allowlist: Sequence[str]) -> str | None:
 def _redirect_refusal(requested_url: str, response, allowlist: Sequence[str]) -> str | None:
     """Why the body of a response must be dropped, or None when it may be used.
 
-    The client follows redirects itself (`allow_redirects=True`), so a curated
-    host that redirects into a private range is followed without this module
-    seeing it happen. The address the request ended at is the one that decides,
-    so the final URL goes through the same guard and the body is discarded when
-    it is refused — the data never reaches the pipeline.
+    The client no longer follows redirects itself (`allow_redirects=False`), so
+    each hop is validated before it is requested. The final URL check remains as a
+    last line of defence for a response whose URL differs from the request, and
+    the body is discarded when that target is refused.
     """
     final_url = getattr(response, "url", None)
     if not isinstance(final_url, str) or not final_url:
@@ -703,13 +702,39 @@ def fetch_data(
                 INSECURE_FETCHES.record(mode, host)
 
             with _silence_client_tls_warning(verify):
-                response = sess.get(
-                    modified_url,
-                    timeout=timeout,
-                    verify=verify,
-                    allow_redirects=True,
-                    headers=extra_headers or None,
-                )
+                current_url = modified_url
+                for redirect_hop in range(6):
+                    hop_headers = (
+                        extra_headers
+                        if extra_headers and _receives_github_token(current_url)
+                        else None
+                    )
+                    response = sess.get(
+                        current_url,
+                        timeout=timeout,
+                        verify=verify,
+                        allow_redirects=False,
+                        headers=hop_headers,
+                    )
+                    if response.status_code not in (301, 302, 303, 307, 308):
+                        break
+                    location = response.headers.get("Location") or response.headers.get("location")
+                    if not isinstance(location, str) or not location:
+                        break
+                    next_url = urljoin(current_url, location)
+                    if urlparse(next_url).scheme not in ("http", "https"):
+                        error = f"refusing redirect to unsupported scheme: {next_url}"
+                        warning(error)
+                        return FetchResult(text="", status_code=0, error=error, success=False)
+                    refusal = _destination_refusal(next_url, FETCH_PRIVATE_ALLOWLIST)
+                    if refusal:
+                        warning(refusal)
+                        return FetchResult(text="", status_code=0, error=refusal, success=False)
+                    if redirect_hop == 5:
+                        error = "too many redirects"
+                        warning(error)
+                        return FetchResult(text="", status_code=0, error=error, success=False)
+                    current_url = next_url
             response.raise_for_status()
 
             redirected_into = _redirect_refusal(url, response, FETCH_PRIVATE_ALLOWLIST)

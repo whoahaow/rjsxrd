@@ -89,9 +89,9 @@ of the two policies ran.
 
 A failure is evidence about its source under either policy, so it ages the URL.
 The outcomes that say nothing about a source are the ones where no request left
-the process — a destination refused before the request or after a redirect, and a
-call that asked for no attempt — and those are named in the run's report instead
-of counted against the source (`utils/fetch_outcomes.py`).
+the process — a destination refused before the request or before a redirect hop,
+and a call that asked for no attempt — and those are named in the run's report
+instead of counted against the source (`utils/fetch_outcomes.py`).
 
 ### Raw output is not published
 
@@ -125,9 +125,12 @@ Two honest limits:
 
 * the check runs on the **resolved** address before the request, and the client
   resolves again when it connects, so a resolver that answers differently between
-  the two can still slip through. The redirect target is checked as well, and a
-  body fetched from a refused destination is discarded before the pipeline sees
-  it, which narrows that window rather than closing it;
+  the two can still slip through. Redirects are followed manually with
+  `allow_redirects=False` (max 5 hops, `http`/`https` only): each hop's `Location`
+  is resolved against the current URL and checked by `_destination_refusal()`
+  **before** the next request is issued, and the final response URL is checked
+  again as a last line of defence. This narrows that window rather than closing
+  it;
 * a name that cannot be resolved is not refused. It is logged and the request
   proceeds, where the failure is reported as itself.
 
@@ -140,7 +143,15 @@ The guard is on the fetch path: `fetchers/fetcher.py:fetch_data()`, which is whe
 every URL this pipeline fetches from its own input goes — the `URLS.txt` sources, the
 daily-repo fetchers, and the aggregator's output.
 `_destination_refusal(url, FETCH_PRIVATE_ALLOWLIST)` is the decision; it is made before
-the session is built, and again for the address a redirect actually ended at.
+the session is built, and again before every redirect hop is requested (redirects are
+not delegated to libcurl). The GitHub token header is likewise recomputed per hop and
+is never carried to a host outside `GITHUB_TOKEN_HOSTS`.
+
+Separately, scraped proxy outbound addresses handed to xray are checked by
+`fetchers.destination_guard.is_blocked_proxy_address()` in
+`utils/xray_tester.py:create_multi_config()` and `create_single_outbound_config()`:
+literal loopback/private/link-local/metadata/NAT64/6to4/IPv4-mapped addresses and
+local hostnames are skipped before xray can dial them directly.
 
 It is not on every HTTP call in the tree. The surfaces measured here, and why each
 is outside it:

@@ -167,9 +167,10 @@ def _make_stream_settings(
         fp_from_url = params.get("fp", [None])[0] or None
         stream["tlsSettings"] = _make_tls_settings(sni, fp_from_url)
     elif security == "reality":
+        sni = params.get("sni", [default_host])[0] or default_host
         fp_from_url = params.get("fp", [None])[0] or None
         reality = _make_reality_settings(
-            params.get("sni", [""])[0],
+            sni,
             params.get("pbk", [""])[0],
             fp_from_url,
             params.get("sid", [""])[0],

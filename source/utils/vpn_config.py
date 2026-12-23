@@ -356,7 +356,7 @@ def _parse_trojan(url: str) -> TrojanConfig | None:
     if "@" in parsed.netloc:
         password = parsed.netloc.split("@")[0]
 
-    security = params.get("security", [""])[0].lower()  # folded, as upstream folds it
+    security = params.get("security", ["tls"])[0].lower()  # folded, as upstream folds it
     return TrojanConfig(
         host=parsed.hostname,
         port=parsed.port,

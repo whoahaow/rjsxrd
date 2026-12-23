@@ -12,7 +12,7 @@ The `has_insecure_setting()` function checks each config for parameters that red
 
 | Check | Parameter | Reason |
 |----------|----------|---------|
-| TLS disabled | `security=none` | Traffic is not encrypted |
+| TLS disabled | `scy`/`security` = `none`/`zero` without outer `tls` | Traffic is not encrypted; inside `tls`/`reality` the outer transport encrypts it |
 | Forced insecure | `insecure=true`, `allowInsecure=true` | The certificate is not verified |
 | Legacy mode | `alterId`/`aid` > 0 | The node is on the deprecated MD5 id-cycle. xray's `VMessAccount` has no `alterId` field (it reads `id`/`security`/`experiments`), so the verifier ignores the value and connects with zero alter IDs — the flag judges the deployment, not the handshake |
 
@@ -22,7 +22,9 @@ The parser also validates: TLS requires a non-empty SNI, the h2 host must be a v
 
 | Check | Parameter | Reason |
 |----------|----------|---------|
+| No encryption | `security=none` without native encryption | Traffic is open |
 | No encryption | `encryption=none` (without TLS/Reality) | Traffic is open |
+| Native encryption | `encryption=mlkem768x25519plus.*` | Encrypted without TLS; accepted even with `security=none` |
 | Insecure | `allowInsecure=true`, `insecure=true` | TLS certificate is not verified |
 
 Reality parser: requires the simultaneous presence of `sni` and `publicKey`.
@@ -40,30 +42,30 @@ Reality parser: the same requirements as VLESS.
 | Check | Criterion |
 |----------|----------|
 | Weak cipher | Unified list in `security_filter.py` — `rc4`, `des`, `rc4-md5`, all `aes-*-cfb`/`-cfb8`/`-cfb1`/`-ctr`, `bf-cfb`, `camellia-*-cfb`, `cast5-cfb`, `des-cfb`, `idea-cfb`, `rc2-cfb`, `seed-cfb`, `salsa20`, `chacha20`, `xsalsa20`, `xchacha20`, etc. |
-| Plaintext method | `none` or `plain` — xray loads them, and what it loads is a tunnel with no encryption |
+| Plaintext method | `none` or `plain` — xray's loader rejects them (`unknown cipher method`), and they encrypt nothing; both filters reject/flag them |
 | Empty password | Password length = 0 |
 | Plugin | Any plugin parameter (not supported) |
-| **2022 key length** | The base64 key for `2022-blake3-aes-128-gcm` must decode to 16 bytes, for `2022-blake3-aes-256-gcm` and `2022-blake3-chacha20-poly1305` — to 32 bytes. The multi-key `key1:key2` format (3x-ui) is skipped — this is an Xray-core feature, not an error. |
+| **2022 key length** | Each `:`-separated key segment for `2022-blake3-aes-128-gcm` must decode to 16 bytes, for `2022-blake3-aes-256-gcm` and `2022-blake3-chacha20-poly1305` — to 32 bytes. Multi-key `key1:key2` is valid for AES-128/256 (each segment checked); `2022-blake3-chacha20-poly1305` rejects multi-key. Empty or wrong-length segments are rejected. |
 
 **Ciphers xray loads** — `SS_XRAY_CIPHERS`, the cases of `cipherFromString` in
-xray's `infra/conf/shadowsocks.go` (checked at v26.3.27):
+xray's `infra/conf/shadowsocks.go` (checked at v26.12.22):
 
 ```
 aes-128-gcm, aead_aes_128_gcm, aes-256-gcm, aead_aes_256_gcm,
 chacha20-poly1305, chacha20-ietf-poly1305, aead_chacha20_poly1305,
 xchacha20-poly1305, xchacha20-ietf-poly1305, aead_xchacha20_poly1305,
 2022-blake3-aes-128-gcm, 2022-blake3-aes-256-gcm,
-2022-blake3-chacha20-poly1305, none, plain
+2022-blake3-chacha20-poly1305
 ```
 
 Anything outside it is `unknown cipher method`, which fails while xray loads the
 config — so `utils/xray_compat.py` refuses such a URL before verification rather
-than taking the rest of its batch chunk down with it. `none` and `plain` are
-inside the allowlist on purpose: they are not a load failure, and catching them
-is the security filter's job, which is why both sets appear above.
+than taking the rest of its batch chunk down with it. `none` and `plain` are not
+in the switch at all: xray fails on them at load, and the security filter flags
+them as unencrypted as well.
 
-`SS_SECURE_CIPHERS` is `SS_XRAY_CIPHERS` minus the two plaintext methods. The
-sets live in `source/utils/security_filter.py` and are read through
+`SS_SECURE_CIPHERS` is `SS_XRAY_CIPHERS` minus the two plaintext methods (the same
+set today). The sets live in `source/utils/security_filter.py` and are read through
 `is_xray_cipher()` by `protocol_parsers.py`, `vpn_config.py` and
 `xray_compat.py`; `xray_tester.py` imports none of them and delegates to the
 parsers. Both the typed parser and the legacy one lowercase the method before
@@ -122,7 +124,7 @@ Not supported by Xray-core — the parser returns `None`. The `skip-cert-verify`
 
 ### Hysteria
 
-- Hysteria2: verified through xray's `hysteria` outbound with `version: 2`, TLS required. A node with `insecure=1` and no `pinSHA256` is refused before verification: xray removed `allowInsecure`, so there is nothing left to check such a config against. A `pinSHA256` that is not 32 bytes of hex is refused too — xray hex-decodes it after stripping colons, and a short value aborts the config load rather than failing the handshake
+- Hysteria2: verified through xray's `hysteria` outbound with `version: 2`, TLS required. `insecure=1`/`allowInsecure=1` is accepted only when paired with a valid 32-byte `pinSHA256` (64 hex chars, colons ignored): the security filter does not flag that pair, while `xray_compat.py` refuses `insecure=1` without a valid pin and refuses malformed pins — xray removed `allowInsecure`, and a short pin aborts the config load rather than failing the handshake
 - Hysteria v1: not verified — xray rejects `version != 2` while loading the config, so `utils/xray_compat.py` refuses those URLs with that reason
 
 ### Common checks
@@ -135,7 +137,7 @@ verify=0 | verify=false | insecure=1/true/yes/on
 
 ### Checks without TLS
 
-For VLESS without TLS/Reality: if the `vless://` config does not contain `security=tls` or `security=reality`, it is considered insecure (plaintext traffic).
+For VLESS without TLS/Reality: if the `vless://` config does not contain `security=tls` or `security=reality`, it is considered insecure (plaintext traffic), unless it carries native Encryption (`encryption=mlkem768x25519plus.*`). `security=none` is likewise accepted only with that encryption value.
 
 ## SNI/CIDR filtering
 

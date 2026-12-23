@@ -634,14 +634,22 @@ class TestXraySecurityEdgeCases:
         assert result is not None
 
     def test_trojan_without_tls_parsed(self):
-        """Trojan without TLS is technically possible (plain TCP).
-        The parser should handle it."""
+        """Omitted trojan security defaults to TLS (xray rejects plaintext trojans)."""
         tester = self._make_tester()
         result = tester._url_to_outbound(
             "trojan://pass@host.com:80?type=tcp",
             "tag",
         )
         assert result is not None
+        assert result["streamSettings"]["security"] == "tls"
+
+    def test_trojan_reality_with_pbk_is_parsed(self):
+        tester = self._make_tester()
+        url = "trojan://pass@host.com:443?security=reality&pbk=" + "A" * 43
+        result = tester._url_to_outbound(url, "tag")
+        assert result is not None
+        assert result["streamSettings"]["security"] == "reality"
+        assert result["streamSettings"]["realitySettings"]["publicKey"] == "A" * 43
 
     def test_vless_reality_without_sni_uses_host(self):
         """Reality without explicit SNI defaults to host."""

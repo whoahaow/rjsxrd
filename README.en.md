@@ -435,7 +435,7 @@ source/               - generator source code
  │   ├─ purge_stale_urls.py - cleaning by git timestamp
  │   ├─ setup-vps.sh   - VPS deployment script
  │   └─ test_telegram_proxies.py - testing Telegram proxies
- ├─ tests/            - unit tests (1569 tests, 46 files)
+ ├─ tests/            - unit tests (1586 tests, 46 files)
  │   ├─ __init__.py
  │   ├─ conftest.py   - pytest fixtures and configuration
  │   ├─ test_bypass_builder_remainder.py - trailing <300 remainder flush to bypass-{N}.txt and ping sort in bypass-all.txt
@@ -552,7 +552,7 @@ cd source && ../.venv/Scripts/python.exe main.py   # configs will appear in ../g
 
 #### Running the tests
 
-The project includes a set of unit tests to verify the correctness of the main modules (1569 tests, 46 files; measured with `pytest -q`):
+The project includes a set of unit tests to verify the correctness of the main modules (1586 tests, 46 files; measured with `pytest -q`):
 
 ```bash
 # test toolchain — from the repository root

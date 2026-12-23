@@ -23,7 +23,7 @@ pytest --cov=fetchers --cov=utils  # С отчётом о покрытии
 ```
 
 Маркеры проставлены на каждом тестовом модуле (`pytestmark`), поэтому `-m unit`
-и `-m integration` действительно что-то выбирают: 1554 и 15 тестов из 1569
+и `-m integration` действительно что-то выбирают: 1571 и 15 тестов из 1586
 (замер — `pytest --collect-only -q` с тем и другим маркером). Сеть трогают
 только два модуля (`test_fetcher.py`, `test_ip_checker.py`) — они помечены
 `integration`. Чистая логика сети не требует и лежит в unit-модулях, включая
@@ -36,7 +36,7 @@ api.github.com, и это измерено, а не предполагается
 
 ## Структура тестов
 
-Всего **1569 тестов** в 46 файлах. Полный прогон на машине разработки (Windows,
+Всего **1586 тестов** в 46 файлах. Полный прогон на машине разработки (Windows,
 Python 3.12) занимает около 70–80 секунд; время зависит от диска и загрузки
 машины, поэтому ориентируйтесь на `pytest -q` у себя.
 
@@ -48,12 +48,12 @@ Python 3.12) занимает около 70–80 секунд; время зав
 | `test_file_utils.py` | 79 | `deduplicate_configs`, `is_valid_vpn_config_url`, `filter_secure_configs`, чанкование SNI/CIDR-фильтра |
 | `test_remark_invariance.py` | 273 | ремарк `#name` не меняет вердикт ни одного читателя: host/port, оба строителя outbound, вердикт безопасности, ключ дедупликации, compat-фильтр |
 | `test_extract_host_port.py` | 35 | `extract_host_port` по каждой форме URL: dispatch по схеме, кодированные vmess/ssr/`ss://`-адреса, IPv6 в скобках |
-| `test_xray_tester.py` | 12 | Сигналы, TLS fragment stage, утечка temp-конфига, захват stdout/stderr в файл, хвостовое усечение ошибок, очистка output-файлов, проверка синтаксиса через `xray run -test` |
+| `test_xray_tester.py` | 14 | Сигналы, TLS fragment stage, утечка temp-конфига, захват stdout/stderr в файл, хвостовое усечение ошибок, очистка output-файлов, запрет локальных/metadata адресов proxy-outbound'а, `udp: false` в batch-инбаундах, проверка синтаксиса через `xray run -test` |
 | `test_download_xray.py` | 5 | Пин `XRAY_VERSION` ставит нужную версию вместо автообновления; по умолчанию установленный бинарник не обновляется |
-| `test_protocol_parsers.py` | 47 | `_url_to_outbound()` по каждой форме URL: dispatch, отклонённые шифры и плагины, SSR-пароли, отсутствие парсера у v1/TUIC, `create_multi_config` с плоскими `settings` и обходом длинного блока занятых портов |
+| `test_protocol_parsers.py` | 48 | `_url_to_outbound()` по каждой форме URL: dispatch, отклонённые шифры и плагины, SSR-пароли, отсутствие парсера у v1/TUIC, TLS по умолчанию у trojan и reality с pbk, `create_multi_config` с плоскими `settings` и обходом длинного блока занятых портов |
 | `test_stream_settings_builders.py` | 31 | блоки `streamSettings` против ключей, которые читает `StreamConfig`: алиасы транспортов, fingerprint с fallback, общий builder для vmess |
 | `test_vpn_config.py` | 42 | VPNConfig typed dataclass'ы |
-| `test_security_filter.py` | 88 | `has_insecure_setting`, все протоколы и edge-кейсы, 2022 key length validation, allowlist шифров xray, `extract_ss_credentials` |
+| `test_security_filter.py` | 99 | `has_insecure_setting`, все протоколы и edge-кейсы, 2022 key length validation (multi-key), allowlist шифров xray, `extract_ss_credentials`, нативное VLESS-шифрование, Hysteria2 с pinSHA256, VMess `scy` внутри TLS |
 | `test_logger.py` | 30 | Логирование, уровни, формат |
 | `test_yaml_converter.py` | 33 | Конвертация Clash/Surge YAML в VPN URL |
 | `test_smart_eta.py` | 27 | SmartETA: 3-way estimate (window, global, EMA) + timeout floor |
@@ -64,7 +64,7 @@ Python 3.12) занимает около 70–80 секунд; время зав
 | `test_health_check.py` | 27 | Health check: DNS fallback, диск, память, токен |
 | `test_github_handler.py` | 22 | GitHub API через фейковый клиент, rate limits, 409 conflicts, batch; настоящий клиент проверяется без запроса к api.github.com |
 | `test_xray_batch.py` | 22 | BatchRunner: always-shared-Xray dispatch, port allocation, бисекция poison-конфигов, сортировка progress-callback по latency, переиспользование executor, `socks5h://` и проверка статуса ответа |
-| `test_xray_compat_filter.py` | 112 | `filter_xray_compatible`: какие конфиги доходят до верификации; принятые и отклонённые имена транспортов, flow'ы, trojan с `security` не равным `tls` и `#` до `@`, шифры, границы pbk/sid/pinSHA256 |
+| `test_xray_compat_filter.py` | 113 | `filter_xray_compatible`: какие конфиги доходят до верификации; принятые и отклонённые имена транспортов, flow'ы, trojan с `security` не равным `tls`/`reality`, reality с pbk и `#` до `@`, шифры (включая `none`/`plain`), границы pbk/sid/pinSHA256 |
 | `test_telegram_proxy_scraper.py` | 21 | Извлечение MTProto и SOCKS5 из контента |
 | `test_proxy_monitor.py` | 19 | Мониторинг цепочек, stop-событие |
 | `test_pipeline_e2e.py` | 19 | Прогон всего пайплайна офлайн, с заглушёнными швами |
@@ -72,7 +72,7 @@ Python 3.12) занимает около 70–80 секунд; время зав
 | `test_fetcher.py` | 1 | `fetch_data` по реальному URL; самоскип без сети |
 | `test_fetcher_retry_and_timeout.py` | 10 | Таймаут 90 с по умолчанию, настройки connect/low-speed в `build_session`, порядок raw→API fallback, отказ от ретраев на 400/401/403/404/410/429, передача `FETCH_TIMEOUT` и `MAX_WORKERS` в `config_processor` |
 | `test_fetcher_unit.py` | 84 | Прокси из окружения, параметры сессии, проверенные ретраи и TLS-даунгрейды опцией, маппинг ошибок, защита от приватных адресов (без сети) |
-| `test_fetch_posture.py` | 55 | Отказы от приватных адресов (счётчик, отчёт, строгость маркера, жизнь URL в `URLS.txt` и предел, который классификатор принимает), хосты GitHub-токена — против литерального списка и против `SECURITY.md` — и адреса внутри трансляционных префиксов (без сети) |
+| `test_fetch_posture.py` | 57 | Отказы от приватных адресов (счётчик, отчёт, строгость маркера, жизнь URL в `URLS.txt` и предел, который классификатор принимает), отказ на редиректе до следующего запроса (`sess.get` вызывается один раз), хосты GitHub-токена — против литерального списка и против `SECURITY.md` — и адреса внутри трансляционных префиксов (без сети) |
 | `test_fetch_run_conditions.py` | 6 | Исход прогона, а не источника: маркер, счётчик и отчёт, и что проверенная осечка URL всё-таки старит (без сети) |
 | `test_fetch_guard_scope.py` | 70 | Письменная граница fetch-гарда: запись allowlist, отключающая гард (отклоняется при загрузке); формы записей из `config/settings.py` — против сопоставителя; какой порт закрепляет запись с портом; обход постановки фильтра предупреждений и то, чего он всё ещё не видит (без сети) |
 | `test_executor_cache.py` | 17 | Пул тредов, shutdown, WSL-детекция |

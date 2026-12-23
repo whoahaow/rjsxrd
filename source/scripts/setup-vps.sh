@@ -804,6 +804,11 @@ ExecStart=/opt/rjsxrd/run.sh
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=rjsxrd
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/rjsxrd /var/log/rjsxrd
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
 [Install]
 WantedBy=multi-user.target

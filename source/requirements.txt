@@ -2,7 +2,7 @@ curl_cffi>=0.15.0b3  # Fast HTTP client (2-3x faster than requests, 0.14.0 has S
 requests[socks]  # Fallback for compatibility
 PyGithub
 tzdata
-urllib3
+urllib3>=2.8.1  # CVE-2026-141413: multi-member gzip memory exhaustion
 PyYAML>=6.0
 python-dotenv>=1.0.0
 pytdbot[tdjson]>=0.8.8

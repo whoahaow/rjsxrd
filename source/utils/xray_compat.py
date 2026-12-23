@@ -312,9 +312,9 @@ def _xray_incompatible_reason(cfg: str) -> str:
 
     # Trojan without TLS is a load failure on public hosts in xray v26.12.22:
     # `infra/conf: trojan without TLS is prohibited unless the server address is
-    # a private IP or domain`. The parser defaults omitted security to tls, so
-    # every explicit non-tls value (including reality and an empty value) is
-    # refused here; xray loads only genuine trojan TLS.
+    # a private IP or domain`. Omitted security defaults to tls in both parsers;
+    # an explicit empty value or any non-tls/reality value is refused. Reality is
+    # a valid TLS-family security type, but only with xray's 43-character pbk.
     if cfg_lower.startswith("trojan://"):
         authority = cfg.split("://", 1)[1]
         hash_pos = authority.find("#")
@@ -322,7 +322,13 @@ def _xray_incompatible_reason(cfg: str) -> str:
         if hash_pos != -1 and (at_pos == -1 or hash_pos < at_pos):
             return "trojan URL has an unencoded # before @"
         security = _query_value(cfg, "security")
-        if security is not None and security.lower() != "tls":
-            return f"trojan security must be tls: {security or 'empty'}"
+        if security is not None:
+            sec = security.lower()
+            if sec not in ("tls", "reality"):
+                return f"trojan security must be tls or valid reality: {security or 'empty'}"
+            if sec == "reality":
+                pbk = _query_value(cfg, "pbk") or _query_value(cfg, "password")
+                if not pbk or not _RE_REALITY_PBK.match(pbk):
+                    return "trojan reality requires a valid 43-character pbk"
 
     return ""

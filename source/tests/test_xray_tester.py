@@ -276,6 +276,35 @@ class TestBatchConfigHelpers:
         ]
         assert allocate_ports(25000, 3, 32000, 10, {25000, 25002}) == [25001, 25003, 25004]
 
+    def test_proxy_outbound_address_blocks_local_and_metadata_targets(self):
+        from utils.xray_tester import XrayTester
+
+        tester = XrayTester(xray_path="/fake/xray")
+        hosts = [
+            "127.0.0.1",
+            "169.254.169.254",
+            "10.0.0.1",
+            "[::ffff:127.0.0.1]",
+            "[64:ff9b::7f00:1]",
+            "localhost",
+        ]
+        for host in hosts:
+            url = f"vless://12345678-1234-1234-1234-123456789012@{host}:443?security=tls"
+            assert tester.create_single_outbound_config(url, 25000) is None, host
+            config, port_map = tester.create_multi_config([url], base_port=25000)
+            assert config is None and port_map == {}, host
+
+    def test_batch_mixed_inbounds_disable_udp(self):
+        from utils.xray_tester import XrayTester
+
+        tester = XrayTester(xray_path="/fake/xray")
+        url = "vless://12345678-1234-1234-1234-123456789012@example.com:443?security=tls"
+
+        config, port_map = tester.create_multi_config([url], base_port=25000)
+
+        assert config is not None and len(port_map) == 1
+        assert all(inbound["settings"]["udp"] is False for inbound in config["inbounds"])
+
     def test_warning_prefix_does_not_hide_the_startup_failure(self, monkeypatch):
         """A long deprecation-warning prefix must not truncate the real error away."""
         import utils.xray_tester as xt

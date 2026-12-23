@@ -360,6 +360,8 @@ rjsxrd/
   - Plugin rejection (Shadowsocks) — `plugin=` is not supported by xray
   - Reality rejection when `sni` or `publicKey` is missing (VLESS, Trojan, VMess via the shared helper). Note what this is NOT: an empty TLS `sni` is never rejected — it falls back to the hostname
   - Insecure TLS is not handled here at all: `security_filter.has_insecure_setting()` routes those configs to the unsecure outputs, and `xray_compat.py` refuses Hysteria2 nodes that need verification off
+  - Proxy outbound `settings.address` is checked with `is_blocked_proxy_address()` before it is added: literal IPs use `destination_guard.is_blocked_address()` (loopback, RFC1918, link-local/metadata, NAT64/6to4, IPv4-mapped), and local hostnames (`localhost`, `*.localhost`, `*.local`, `*.internal`, `ip6-localhost`, `ip6-loopback`) are refused without DNS lookups
+  - Batch `mixed` inbounds set `udp: false` (verification only pings HTTP/TCP)
 - Platform-aware concurrency (Linux: 300, Windows: 50)
 
 #### `utils/xray_batch.py` - BatchRunner
@@ -432,25 +434,25 @@ rjsxrd/
 
 ### VLESS
 - `allowInsecure`, `insecure` in URL params
-- `security=none`
+- `security=none`, unless paired with native Encryption (`encryption=mlkem768x25519plus.*`, which encrypts without TLS)
 - `encryption=none` (without TLS/REALITY)
 - **Parser validation**: Reality requires non-empty `sni` AND `publicKey`
 
 ### Trojan
 - `allowInsecure`, `insecure` params
-- **Parser validation**: Reality requires non-empty `sni` AND `publicKey`; HTTPUpgrade emits `httpupgradeSettings{path,host}`
+- **Parser validation**: omitted `security` defaults to TLS; a valid `security=reality` requires a 43-character `pbk`; HTTPUpgrade emits `httpupgradeSettings{path,host}`
 
 ### Shadowsocks
 - **Module-level cipher sets** in `security_filter.py` — single source of truth, read through `is_xray_cipher()` by `protocol_parsers.py`, `vpn_config.py` and `xray_compat.py` (`xray_tester.py` imports none of it; it delegates to the parsers)
-  - `SS_XRAY_CIPHERS` — the methods xray's loader accepts, spelled as the `cipherFromString` switch in `infra/conf/shadowsocks.go` matches them: `aes-128-gcm`, `aes-256-gcm`, `chacha20-poly1305`/`chacha20-ietf-poly1305`, `xchacha20-poly1305`/`xchacha20-ietf-poly1305`, the four `aead_*` aliases, the three `2022-blake3-*` methods, and `none`/`plain`
-  - `SS_SECURE_CIPHERS` — `SS_XRAY_CIPHERS` minus `SS_PLAINTEXT_CIPHERS`; "loadable and actually encrypted"
+  - `SS_XRAY_CIPHERS` — the methods xray's loader accepts, spelled as the `cipherFromString` switch in `infra/conf/shadowsocks.go` matches them: `aes-128-gcm`, `aes-256-gcm`, `chacha20-poly1305`/`chacha20-ietf-poly1305`, `xchacha20-poly1305`/`xchacha20-ietf-poly1305`, the four `aead_*` aliases, and the three `2022-blake3-*` methods. `none`/`plain` are NOT in the switch (v26.12.22)
+  - `SS_SECURE_CIPHERS` — `SS_XRAY_CIPHERS` minus `SS_PLAINTEXT_CIPHERS`; the loadable-and-actually-encrypted set
   - `SS_WEAK_CIPHERS` — the stream/legacy names flagged insecure: `rc4`, `des`, `rc4-md5`, `aes-*-cfb`, `aes-*-cfb8`, `aes-*-cfb1`, `aes-*-cfb-fast`, `aes-*-cfb-simple`, `aes-*-ctr`, `bf-cfb`, `camellia-*-cfb`, `cast5-cfb`, `des-cfb`, `idea-cfb`, `rc2-cfb`, `seed-cfb`, `salsa20`, `chacha20`, `xsalsa20`, `xchacha20`
 - Anything outside the allowlist is `unknown cipher method` at **config load**, so `xray_compat.py` refuses it before verification instead of taking the batch chunk down with it
-- `none` / `plain` are loadable and encrypt nothing: the security filter flags them insecure, the compatibility filter deliberately leaves them alone
+- `none` / `plain` are refused by xray's loader and flagged insecure by the security filter; `ssr://` plaintext methods are flagged too
 - Parsers emit the lowercased method: xray looks the 2022 names up case-sensitively in `shadowaead_2022.List`
 - Empty passwords REJECTED
 - Plugins NOT supported (the parser returns None; nothing is logged)
-- **2022 key length validation**: `2022-blake3-aes-128-gcm` requires 16-byte base64 key, `2022-blake3-aes-256-gcm` and `2022-blake3-chacha20-poly1305` require 32-byte base64 key. Wrong-length base64 keys are rejected. Multi-key format (`key1:key2` used by 3x-ui) is NOT rejected — it's a legitimate Xray-core feature.
+- **2022 key length validation**: `2022-blake3-aes-128-gcm` requires 16-byte base64 key, `2022-blake3-aes-256-gcm` and `2022-blake3-chacha20-poly1305` require 32-byte base64 key. Multi-key `key1:key2` is accepted for AES-128/256 (each segment validated) and rejected for chacha20-poly1305 (upstream rejects multi-key there); wrong-length or empty segments are rejected.
 
 ### ShadowsocksR
 - Parse SSR format, check encryption method
@@ -463,7 +465,7 @@ rjsxrd/
 - `version: 2` asserted in both `settings` and `hysteriaSettings`; `infra/conf/hysteria.go` rejects anything else
 - Auth token in `hysteriaSettings.auth`, SNI in `tlsSettings.serverName` (xray errors "tls config is nil" without `security: "tls"`)
 - `obfs=salamander&obfs-password=…` maps to `streamSettings.finalmask.udp`, not to a transport
-- `insecure=1` is unmappable and therefore unverifiable: xray removed `allowInsecure` in favour of `pinnedPeerCertSha256`
+- `insecure=1` is usable only with a valid 32-byte (64 hex, colons ignored) `pinSHA256`: `security_filter.py` accepts that pair, while `xray_compat.py` refuses `insecure=1` without a valid pin and refuses malformed pins (xray removed `allowInsecure` in favour of `pinnedPeerCertSha256`)
 
 ### Hysteria v1
 - **NOT supported by Xray-core** — `infra/conf/hysteria.go` returns "version != 2" while building the outbound, so a v1 config fails at xray startup rather than timing out
@@ -640,7 +642,7 @@ pytest -n auto                      # Parallel execution
 **Fixtures** (`source/tests/conftest.py`): sample VLESS/VMess/Trojan/SS configs, MTProto/SOCKS5 proxies, temp files, mock logger.
 
 ### Test Coverage
-The full suite collects **1569 tests** across 46 test files (full run in ~60s). `docs/development/testing.md` holds the authoritative per-module counts, and
+The full suite collects **1586 tests** across 46 test files (full run in ~60s). `docs/development/testing.md` holds the authoritative per-module counts, and
 `tests/test_docs_figures.py` fails the suite when they drift. The list below is a
 snapshot for orientation: its per-file numbers are not kept in step, so do not
 correct a count here without correcting the guard's file too.
@@ -649,12 +651,12 @@ correct a count here without correcting the guard's file too.
 - `test_file_utils.py` - 79 file utils tests (dedup, URL validation, the SNI/CIDR chunking)
 - `test_extract_host_port.py` - 35 host/port tests, split out of the file-utils file: the scheme dispatch, the encoded vmess/ssr/`ss://` addresses, bracketed IPv6
 - `test_fetch_guard_scope.py` - 70 destination-guard tests (refused ranges, the allowlist, the warning-filter walk)
-- `test_fetch_posture.py` - 55 fetch-security tests (refusals, the token host set, the run conditions)
-- `test_xray_tester.py` - 12 tester lifecycle tests (signals, fragment stage, process I/O, tail-truncated errors, syntax validation)
-- `test_protocol_parsers.py` - 47 URL-to-outbound tests, split out of the tester file
+- `test_fetch_posture.py` - 57 fetch-security tests (refusals, pre-request redirect validation, the token host set, the run conditions)
+- `test_xray_tester.py` - 14 tester lifecycle tests (signals, fragment stage, process I/O, tail-truncated errors, proxy-address guards, batch UDP off, syntax validation)
+- `test_protocol_parsers.py` - 48 URL-to-outbound tests, split out of the tester file
 - `test_stream_settings_builders.py` - 25 `streamSettings` tests, split out of the parsers file: xray's own key names, the transport aliases, the fingerprint fallback, the shared vmess builder
 - `test_vpn_config.py` - 35 VPNConfig typed dataclass tests
-- `test_security_filter.py` - 88 security filter tests (all protocols and edge cases, 2022 key length validation, the xray cipher allowlist, `extract_ss_credentials` across all four encodings)
+- `test_security_filter.py` - 99 security filter tests (all protocols and edge cases, parity/plaintext cipher rules, SS-2022 multi-key, native VLESS encryption, pinned Hysteria2, VMess outer-TLS context, the xray cipher allowlist, `extract_ss_credentials` across all four encodings)
 - `test_ip_verifier.py` - 35 IP verifier tests
 - `test_logger.py` - 30 logger tests
 - `test_yaml_converter.py` - 33 YAML converter tests
@@ -812,7 +814,7 @@ Configs pass through these filters in order before reaching Xray:
    - A `type=` xray's transport builder cannot resolve: `h2`, `h3`, `http`, `quic` return a removal error and any other unregistered spelling returns `unknown transport protocol`. `splithttp` is an accepted alias of `xhttp`, and `kcp`/`mkcp` still build, so all four are testable
    - An unknown stream `security=` on vless/trojan/vmess — only `tls`, `reality`, `none` load. Scoped to those schemes because `security=` on an `ss://` URL names the cipher. Parameter names are folded to lowercase by every reader (`query_parameters`), matching this rule's own case-insensitive matching, and `security`/`type`/`fp` values are folded where xray folds them
    - A non-empty `flow=` on a trojan URL — `trojan.go` returns a removed-feature error for any flow
-   - A trojan URL with explicit `security` not equal to `tls` (`none`, `reality`, empty, any other value) — xray v26.12.22 rejects public trojan outbounds without TLS (`trojan without TLS is prohibited unless the server address is a private IP or domain`). Omitting `security` defaults to TLS in the parser and stays accepted, as does `security=tls`
+   - A trojan URL with explicit `security` other than `tls`/`reality` (`none`, empty, any other value) — xray v26.12.22 rejects public trojan outbounds without TLS (`trojan without TLS is prohibited unless the server address is a private IP or domain`). Omitting `security` defaults to TLS in both parsers and stays accepted, as does `security=tls`; `security=reality` is accepted only with a valid 43-character `pbk` and refused when it is missing
    - A malformed trojan URL with a literal `#` before `@` — an unencoded `#` in the password breaks fragment splitting before the parser can read the address
    - A `flow=` on VLESS other than `xtls-rprx-vision` or its `-udp443` variant — `vless.go` switches on those and errors on the rest, which is why `xtls-rprx-direct*` and `xtls-rprx-splice*` are refused while `-udp443` is not
    - A Shadowsocks/SSR cipher outside `SS_XRAY_CIPHERS` — `cipherFromString` returns
@@ -991,8 +993,8 @@ on:
 # utils/security_filter.py — one source of truth for every cipher verdict.
 # Read through is_xray_cipher() by protocol_parsers.py, vpn_config.py and
 # xray_compat.py; xray_tester.py imports none of it and delegates to the parsers.
-SS_XRAY_CIPHERS = {...}  # the methods cipherFromString() in xray accepts
-SS_PLAINTEXT_CIPHERS = {"none", "plain"}  # load in xray, encrypt nothing
+SS_XRAY_CIPHERS = {...}  # the methods cipherFromString() in xray accepts (no none/plain)
+SS_PLAINTEXT_CIPHERS = {"none", "plain"}  # refused by xray's switch; flagged insecure
 SS_SECURE_CIPHERS = SS_XRAY_CIPHERS - SS_PLAINTEXT_CIPHERS  # loadable and encrypted
 SS_WEAK_CIPHERS = {...}  # stream/legacy names, flagged insecure
 ```

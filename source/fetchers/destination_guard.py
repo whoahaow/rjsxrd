@@ -99,7 +99,7 @@ def embedded_ipv4(parsed: ipaddress.IPv4Address | ipaddress.IPv6Address) -> Embe
     return None
 
 
-def _is_blocked_address(address: str) -> bool:
+def is_blocked_address(address: str) -> bool:
     """Whether a resolved address is one a fetch must never connect to.
 
     The rule is "globally routable, or refused": `ipaddress` already knows which answers
@@ -132,6 +132,37 @@ def _is_blocked_address(address: str) -> bool:
     if embedded is None:
         return False
     return not embedded.address.is_global or embedded.address.is_multicast
+
+
+# Kept for callers and tests that imported the private spelling before this guard
+# became a public helper; new callers use `is_blocked_address`.
+_is_blocked_address = is_blocked_address
+
+_LOCAL_HOSTNAMES = frozenset({"localhost", "ip6-localhost", "ip6-loopback"})
+_LOCAL_HOSTNAME_SUFFIXES = (".localhost", ".local", ".internal")
+
+
+def is_blocked_proxy_address(value: object) -> bool:
+    """Whether a proxy outbound server address points at a local/internal target.
+
+    Proxy `address` fields come from scraped subscriptions and are dialled directly
+    by xray; routing rules do not guard the outbound's own server address. This is a
+    zero-DNS pre-flight check: IP literals (including bracketed IPv6 and IPv4-mapped
+    or NAT64/6to4 forms) use the same classification as the fetch destination guard,
+    and obvious local hostnames are refused without a lookup.
+    """
+    host = str(value or "").strip()
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    host = host.lower().rstrip(".")
+    if not host:
+        return True
+    candidate = host.split("%", 1)[0]
+    try:
+        parsed = ipaddress.ip_address(candidate)
+    except ValueError:
+        return host in _LOCAL_HOSTNAMES or host.endswith(_LOCAL_HOSTNAME_SUFFIXES)
+    return is_blocked_address(str(parsed))
 
 
 @dataclass(frozen=True)

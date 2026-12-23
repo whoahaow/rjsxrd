@@ -23,7 +23,7 @@ pytest --cov=fetchers --cov=utils  # With a coverage report
 ```
 
 Every test module declares its marker (`pytestmark`), so `-m unit` and
-`-m integration` actually select something: 1554 and 15 tests out of 1569
+`-m integration` actually select something: 1571 and 15 tests out of 1586
 (measured with `pytest --collect-only -q` under each marker). Only the two
 modules that reach the network and skip themselves when it is unavailable
 (`test_fetcher.py`, `test_ip_checker.py`) carry `integration`. Pure logic needs
@@ -37,7 +37,7 @@ third network call, the case fails on `seen == []` instead of passing quietly.
 
 ## Test structure
 
-**1569 tests** in 46 files. A full run takes around 70–80 seconds on the
+**1586 tests** in 46 files. A full run takes around 70–80 seconds on the
 development machine (Windows, Python 3.12); the time depends on disk and machine
 load, so measure with `pytest -q` on your own machine.
 
@@ -49,12 +49,12 @@ load, so measure with `pytest -q` on your own machine.
 | `test_file_utils.py` | 79 | `deduplicate_configs`, `is_valid_vpn_config_url`, `filter_secure_configs`, the SNI/CIDR filter's chunking |
 | `test_remark_invariance.py` | 273 | a `#name` remark changes no reader's verdict: host/port, both outbound builders, the security verdict, the dedup key, the compat filter |
 | `test_extract_host_port.py` | 35 | `extract_host_port` per URL shape: the scheme dispatch, the encoded vmess/ssr/`ss://` addresses, bracketed IPv6 |
-| `test_xray_tester.py` | 12 | Signals, the TLS fragment stage, temp-config leak, stdout/stderr capture to a file, tail-truncated errors, output-file cleanup, syntax validation via `xray run -test` |
+| `test_xray_tester.py` | 14 | Signals, the TLS fragment stage, temp-config leak, stdout/stderr capture to a file, tail-truncated errors, output-file cleanup, local/metadata proxy-address refusal, batch `udp: false`, syntax validation via `xray run -test` |
 | `test_download_xray.py` | 5 | `XRAY_VERSION` pin installs that version instead of auto-updating; default keeps the installed binary as-is |
-| `test_protocol_parsers.py` | 47 | `_url_to_outbound()` per URL shape: dispatch, rejected ciphers and plugins, SSR passwords, no parser for v1/TUIC, `create_multi_config` with flat `settings` and a long busy-port block |
+| `test_protocol_parsers.py` | 48 | `_url_to_outbound()` per URL shape: dispatch, rejected ciphers and plugins, SSR passwords, no parser for v1/TUIC, trojan TLS default and reality with pbk, `create_multi_config` with flat `settings` and a long busy-port block |
 | `test_stream_settings_builders.py` | 31 | the `streamSettings` blocks against the keys `StreamConfig` reads: transport aliases, the fingerprint with its fallback, the shared vmess builder |
 | `test_vpn_config.py` | 42 | VPNConfig typed dataclasses |
-| `test_security_filter.py` | 88 | `has_insecure_setting`, all protocols and edge cases, 2022 key length validation, the xray cipher allowlist, `extract_ss_credentials` |
+| `test_security_filter.py` | 99 | `has_insecure_setting`, all protocols and edge cases, 2022 key length validation (multi-key), the xray cipher allowlist, `extract_ss_credentials`, native VLESS encryption, Hysteria2 with pinSHA256, VMess `scy` inside TLS |
 | `test_logger.py` | 30 | Logging, levels, format |
 | `test_yaml_converter.py` | 33 | Clash/Surge YAML to VPN URL conversion |
 | `test_smart_eta.py` | 27 | SmartETA: 3-way estimate (window, global, EMA) + timeout floor |
@@ -65,7 +65,7 @@ load, so measure with `pytest -q` on your own machine.
 | `test_health_check.py` | 27 | Health check: DNS fallback, disk, memory, token |
 | `test_github_handler.py` | 22 | GitHub API, rate limits, 409 conflicts, batch |
 | `test_xray_batch.py` | 22 | BatchRunner: always-shared-Xray dispatch, port allocation, poison-config bisection, latency-sorted progress callbacks, shared executor reuse, `socks5h://` and response-status validation |
-| `test_xray_compat_filter.py` | 112 | `filter_xray_compatible`: which configs reach verification; accepted and refused transport names, flows, trojan with `security` other than `tls` and `#` before `@`, ciphers, the pbk/sid/pinSHA256 bounds |
+| `test_xray_compat_filter.py` | 113 | `filter_xray_compatible`: which configs reach verification; accepted and refused transport names, flows, trojan with `security` other than `tls`/`reality`, reality with pbk, `#` before `@`, ciphers (including `none`/`plain`), the pbk/sid/pinSHA256 bounds |
 | `test_telegram_proxy_scraper.py` | 21 | Extracting MTProto and SOCKS5 from content |
 | `test_proxy_monitor.py` | 19 | Chain monitoring, stop event |
 | `test_pipeline_e2e.py` | 19 | Full offline pipeline run with every seam stubbed |
@@ -73,7 +73,7 @@ load, so measure with `pytest -q` on your own machine.
 | `test_fetcher.py` | 1 | `fetch_data` against a real URL; self-skips without network |
 | `test_fetcher_retry_and_timeout.py` | 10 | 90s default timeout, `build_session` connect/low-speed curl options, raw-first API fallback order, no retries on 400/401/403/404/410/429, `FETCH_TIMEOUT` and `MAX_WORKERS` wiring in `config_processor` |
 | `test_fetcher_unit.py` | 84 | Env proxy, session shape, verified retries and the opt-in TLS downgrades, error mapping, private-range guard (no network) |
-| `test_fetch_posture.py` | 55 | Destination refusals (counter, report, the strictness of the marker, a URL's life in `URLS.txt`, and the limit the classifier accepts), the GitHub token's hosts held against a literal and against `SECURITY.md`, and the addresses translation prefixes carry (no network) |
+| `test_fetch_posture.py` | 57 | Destination refusals (counter, report, the strictness of the marker, a URL's life in `URLS.txt`, and the limit the classifier accepts), redirect refusal before the next request (`sess.get` called once), the GitHub token's hosts held against a literal and against `SECURITY.md`, and the addresses translation prefixes carry (no network) |
 | `test_fetch_run_conditions.py` | 6 | An outcome of the run rather than the source: the marker, the counter and the report, and that a verified failure still ages a URL (no network) |
 | `test_fetch_guard_scope.py` | 70 | The fetch guard's written scope: the allowlist entry that switches the guard off, refused at load; the entry forms `config/settings.py` promises, held against the matcher; which port a qualified entry pins; the warning-filter walk, and what it still cannot see (no network) |
 | `test_executor_cache.py` | 17 | Thread pool, shutdown, WSL detection |

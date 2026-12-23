@@ -6,6 +6,7 @@ import binascii
 import json
 import re
 from functools import lru_cache
+from urllib.parse import unquote
 
 from utils.url_payload import base64_payload, decode_base64_token
 
@@ -66,14 +67,16 @@ _SS_2022_KEY_LENGTHS = {
 }
 
 # The methods xray's Shadowsocks loader accepts, spelled as
-# `cipherFromString` in `infra/conf/shadowsocks.go` matches them (v26.3.27, the
-# release `releases/latest` serves). Anything else is `CipherType_UNKNOWN`, and
-# the client builder returns `unknown cipher method: ...` — a config-load
-# failure, so in batch mode one such config costs every other config in the
-# chunk. That is why the check is an allowlist: the rejected set is open-ended
-# (`aes-192-gcm`, `table`, `rc4-md5`, the garbage a failed base64 read
-# produces), and `SS_WEAK_CIPHERS` names only the part of it that is a security
-# problem rather than a syntax one.
+# `cipherFromString` in `infra/conf/shadowsocks.go` matches them (v26.12.22).
+# `none`/`plain` are not in `cipherFromString` and fail at config load with
+# `unknown cipher method`, so they are excluded here and refused by the
+# compatibility filter as well as flagged by the security filter. Anything else
+# is `CipherType_UNKNOWN`, and the client builder returns `unknown cipher
+# method: ...` — a config-load failure, so in batch mode one such config costs
+# every other config in the chunk. That is why the check is an allowlist: the
+# rejected set is open-ended (`aes-192-gcm`, `table`, `rc4-md5`, the garbage a
+# failed base64 read produces), and `SS_WEAK_CIPHERS` names only the part of it
+# that is a security problem rather than a syntax one.
 SS_XRAY_CIPHERS = {
     "aes-128-gcm",
     "aead_aes_128_gcm",
@@ -86,7 +89,6 @@ SS_XRAY_CIPHERS = {
     "xchacha20-ietf-poly1305",
     "aead_xchacha20_poly1305",
     *_SS_2022_KEY_LENGTHS,
-    *SS_PLAINTEXT_CIPHERS,
 }
 
 # What this project calls "secure": a method xray loads that also encrypts.
@@ -191,19 +193,22 @@ def _check_ss_2022_key(method: str, password: str) -> bool:
     if expected_len is None:
         return False  # Not a 2022 cipher, nothing to check
 
-    # Key length validation: the password should be a base64-encoded key
-    # of exactly the expected length. Wrong length = broken everywhere.
-    try:
-        rem = len(password) % 4
-        padded = password + "=" * (4 - rem) if rem else password
-        decoded = base64.b64decode(padded)
+    # SIP022 allows `key1:key2` multi-user keys for AES-128/256-GCM; Xray's
+    # chacha20-poly1305 outbound explicitly rejects multi-key.
+    parts = password.split(":")
+    if method_lower == "2022-blake3-chacha20-poly1305" and len(parts) > 1:
+        return True
+    for part in parts:
+        if not part:
+            return True
+        try:
+            rem = len(part) % 4
+            padded = part + "=" * (4 - rem) if rem else part
+            decoded = base64.b64decode(padded, validate=True)
+        except (ValueError, TypeError, binascii.Error):
+            return True
         if len(decoded) != expected_len:
             return True
-    except (ValueError, TypeError):
-        # Not valid base64 — let it through, Xray-core will catch it
-        # during testing if it's actually broken.
-        pass
-
     return False
 
 
@@ -226,21 +231,56 @@ _VERIFY_CATCH_RE = re.compile(r"(?:\?|&)verify=0(?:&|#|$)")
 _SECURITY_NONE_RE = re.compile(r"(?:\?|&)security=none(?:&|#|$)")
 _ENCRYPTION_NONE_RE = re.compile(r"(?:\?|&)encryption=none(?:&|#|$)")
 _SECURITY_ENCRYPTED_RE = re.compile(r"(?:\?|&)security=(?:tls|reality)(?:&|#|$)")
+_VLESS_NATIVE_ENCRYPTION_PREFIX = "mlkem768x25519plus."
+_RE_PIN_SHA256 = re.compile(r"^[0-9a-f]{64}$", re.I)
+
+
+def _query_parameters(config_lower: str) -> dict[str, str]:
+    """Actual query parameters before the remark, names folded lowercase."""
+    body = config_lower.split("#", 1)[0]
+    if "?" not in body:
+        return {}
+    params: dict[str, str] = {}
+    for pair in body.split("?", 1)[1].split("&"):
+        name, sep, value = pair.partition("=")
+        if sep and name not in params:
+            params[name] = unquote(value)
+    return params
+
+
+def _has_vless_native_encryption(config_lower: str) -> bool:
+    """VLESS post-quantum Encryption makes the outbound encrypted without TLS."""
+    if not config_lower.startswith("vless://"):
+        return False
+    return (
+        _query_parameters(config_lower)
+        .get("encryption", "")
+        .startswith(_VLESS_NATIVE_ENCRYPTION_PREFIX)
+    )
+
+
+def _hysteria2_pinned(config_lower: str) -> bool:
+    """A valid 32-byte pinSHA256 lets Hysteria2 verify despite insecure=1."""
+    if not config_lower.startswith(("hysteria2://", "hy2://")):
+        return False
+    pin = _query_parameters(config_lower).get("pinsha256", "")
+    return bool(pin and _RE_PIN_SHA256.match(pin.replace(":", "")))
 
 
 def _check_insecure_general(config_lower: str) -> bool:
     """Check for allowInsecure/insecure/skip-cert-verify query parameters."""
+    hysteria2_pinned = _hysteria2_pinned(config_lower)
     if "allowinsecure=" in config_lower:
         allow_insecure_match = _ALLOWINSECURE_PATTERN.search(config_lower)
         if allow_insecure_match:
             value = allow_insecure_match.group(1).strip()
-            if value in ["1", "true", "yes", "on"]:
+            if value in ["1", "true", "yes", "on"] and not hysteria2_pinned:
                 return True
     if "insecure=" in config_lower:
         insecure_match = _INSECURE_PATTERN.search(config_lower)
         if insecure_match:
             value = insecure_match.group(1).strip()
-            if value in ["1", "true", "yes", "on"]:
+            if value in ["1", "true", "yes", "on"] and not hysteria2_pinned:
                 return True
     if "skip-cert-verify=" in config_lower:
         skip_cert_verify_match = _SKIPCERT_PATTERN.search(config_lower)
@@ -252,8 +292,10 @@ def _check_insecure_general(config_lower: str) -> bool:
 
 
 def _check_security_none(config_lower: str) -> bool:
-    """Check for security=none (no encryption)."""
-    return bool(_SECURITY_NONE_RE.search(config_lower))
+    """Check for security=none (native VLESS encryption is the exception)."""
+    if not _SECURITY_NONE_RE.search(config_lower):
+        return False
+    return not _has_vless_native_encryption(config_lower)
 
 
 def _check_encryption_none(config_lower: str) -> bool:
@@ -264,9 +306,11 @@ def _check_encryption_none(config_lower: str) -> bool:
 
 
 def _check_vless_no_tls(config_lower: str) -> bool:
-    """VLESS without TLS/REALITY = no encryption = insecure."""
+    """VLESS without TLS/REALITY or native encryption has no encryption."""
     return bool(
-        config_lower.startswith("vless://") and not _SECURITY_ENCRYPTED_RE.search(config_lower)
+        config_lower.startswith("vless://")
+        and not _SECURITY_ENCRYPTED_RE.search(config_lower)
+        and not _has_vless_native_encryption(config_lower)
     )
 
 
@@ -285,7 +329,16 @@ def _check_vmess_json(config_line: str, config_lower: str) -> bool:
                 if insecure_setting in [True, "true", 1, "1"]:
                     return True
                 security_setting = j.get("scy") or j.get("security")
-                if security_setting and str(security_setting).lower() == "none":
+                raw_tls = j.get("tls")
+                if isinstance(raw_tls, bool):
+                    outer_tls = "tls" if raw_tls else "none"
+                else:
+                    outer_tls = str(raw_tls or "").strip().lower()
+                if (
+                    security_setting
+                    and str(security_setting).lower() in ("none", "zero")
+                    and outer_tls not in ("tls", "reality", "1", "true", "yes", "on")
+                ):
                     return True
                 alter_id = j.get("aid") or j.get("alterId")
                 if alter_id is not None:
@@ -335,15 +388,16 @@ def _check_ssr_method(config_line: str, config_lower: str) -> bool:
     credentials = extract_ss_credentials(config_line)
     if credentials is None:
         return False
-    return credentials[0] in SS_WEAK_CIPHERS
+    return credentials[0] in SS_PLAINTEXT_CIPHERS or credentials[0] in SS_WEAK_CIPHERS
 
 
 def _check_catch_all(config_lower: str) -> bool:
     """Catch-all: insecure=1 / verify=0 as query params."""
-    if (
+    insecure = (
         _INSECURE_CATCH_RE.search(config_lower)
         or config_lower.split("?")[-1].split("&")[0] == "insecure=1"
-    ):
+    )
+    if insecure and not _hysteria2_pinned(config_lower):
         return True
     return bool(
         _VERIFY_CATCH_RE.search(config_lower)

@@ -642,7 +642,7 @@ pytest -n auto                      # Parallel execution
 **Fixtures** (`source/tests/conftest.py`): sample VLESS/VMess/Trojan/SS configs, MTProto/SOCKS5 proxies, temp files, mock logger.
 
 ### Test Coverage
-The full suite collects **1586 tests** across 46 test files (full run in ~60s). `docs/development/testing.md` holds the authoritative per-module counts, and
+The full suite collects **1589 tests** across 46 test files (full run in ~60s). `docs/development/testing.md` holds the authoritative per-module counts, and
 `tests/test_docs_figures.py` fails the suite when they drift. The list below is a
 snapshot for orientation: its per-file numbers are not kept in step, so do not
 correct a count here without correcting the guard's file too.
@@ -661,7 +661,7 @@ correct a count here without correcting the guard's file too.
 - `test_logger.py` - 30 logger tests
 - `test_yaml_converter.py` - 33 YAML converter tests
 - `test_smart_eta.py` - 27 SmartETA tests
-- `test_git_updater.py` - 26 GitUpdater tests (init, pull, commit, push, retry)
+- `test_git_updater.py` - 42 GitUpdater tests (init, pull incl. dirty-tree conflict recovery, commit, push, retry)
 - `test_url_stats.py` - 25 URL stats tests
 - `test_simple_tester.py` - 25 TCP ping tests (extract_host_port + SimpleTester)
 - `test_process_registry.py` - 25 ProcessRegistry tests
@@ -683,7 +683,7 @@ correct a count here without correcting the guard's file too.
 - `test_fetch_run_conditions.py` - 7 run-condition / non-evidence-outcome tests
 - `test_docs_figures.py` - 7 documentation-drift guard tests
 - `test_progress.py` - 6 progress bar tests
-- `test_main.py` - 6 main entry point tests
+- `test_main.py` - 11 main entry point tests
 - `test_module_size.py` - 4 module-size gate tests
 - `test_telegram_proxy_processor.py` - 3 Telegram proxy processor tests
 - `test_purge_stale_urls.py` - 3 purge script tests
@@ -749,10 +749,7 @@ Pipeline runs on a VPS via cron every hour.
 bash source/scripts/setup-vps.sh
 ```
 
-The script installs dependencies, configures the environment, and sets up a cron job that runs:
-```bash
-cd /path/to/rjsxrd && git pull origin main && python source/main.py --use-git --no-proxy-check
-```
+The script installs dependencies, configures the environment, and creates `/opt/rjsxrd/run.sh` (driven by the systemd timer/cron). The wrapper takes `/opt/rjsxrd/.rjsxrd.lock` with `flock`, loads `.env`, and in `PUSH_MODE=git` runs a pre-run `git fetch` + `pull --rebase` (aborting any crashed rebase and continuing with the existing local checkout if the pull fails). It then syncs `source/requirements.txt` into `venv` via a sha256 stamp, before running `python main.py --use-git --no-proxy-check`. Main skips its own initial `updater.pull()` when `RJXRD_PULLED_IN_WRAPPER=1`. The systemd unit sets `TimeoutStartSec=45min`.
 
 ## GitHub Actions (Fallback)
 

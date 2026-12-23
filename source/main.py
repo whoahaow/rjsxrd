@@ -197,7 +197,8 @@ def _run_pipeline_and_upload(
         updater = GitUpdater()
         if updater is not None:
             updater.configure_git()
-            if not os.environ.get("GITHUB_ACTIONS"):
+            pulled_in_wrapper = os.environ.get("RJXRD_PULLED_IN_WRAPPER") == "1"
+            if not os.environ.get("GITHUB_ACTIONS") and not pulled_in_wrapper:
                 try:
                     updater.pull()
                 except Exception as e:

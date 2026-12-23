@@ -145,6 +145,9 @@ id_*
 *.pem
 *.key
 
+# Runtime lockfile kept beside the VPS checkout (shared across systemd/manual runs)
+.rjsxrd.lock
+
 # Local host scripts
 run.sh
 healthcheck.sh

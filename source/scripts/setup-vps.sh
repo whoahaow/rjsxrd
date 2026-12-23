@@ -686,7 +686,7 @@ EOF
 #===============================================================================
 
 LOG_FILE="/var/log/rjsxrd/run.log"
-LOCK_FILE="/tmp/rjsxrd.lock"
+LOCK_FILE="/opt/rjsxrd/.rjsxrd.lock"
 APP_DIR="/opt/rjsxrd"
 
 mkdir -p /var/log/rjsxrd
@@ -712,6 +712,51 @@ if [ -f "$APP_DIR/.env" ]; then
 else
     echo "$(date '+%Y-%m-%d %H:%M:%S') - ERROR: .env not found" >> "$LOG_FILE"
     exit 1
+fi
+
+# Pre-run git sync: recover crashed rebases, fetch, then pull --rebase.
+# A failed pull leaves the existing checkout untouched and the job continues.
+unset RJXRD_PULLED_IN_WRAPPER
+if [ "$PUSH_MODE" = "git" ] && [ -d "$APP_DIR/.git" ]; then
+    export GIT_TERMINAL_PROMPT=0
+    if [ -d "$APP_DIR/.git/rebase-merge" ] || [ -d "$APP_DIR/.git/rebase-apply" ]; then
+        git -C "$APP_DIR" rebase --abort >> "$LOG_FILE" 2>&1 || true
+    fi
+    BRANCH=$(git -C "$APP_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)
+    if [ -z "$BRANCH" ] || [ "$BRANCH" = "HEAD" ]; then
+        BRANCH="main"
+    fi
+    if git -C "$APP_DIR" fetch origin "$BRANCH" >> "$LOG_FILE" 2>&1; then
+        if git -C "$APP_DIR" pull --rebase origin "$BRANCH" >> "$LOG_FILE" 2>&1; then
+            export RJXRD_PULLED_IN_WRAPPER=1
+        else
+            git -C "$APP_DIR" rebase --abort >> "$LOG_FILE" 2>&1 || true
+            echo "$(date '+%Y-%m-%d %H:%M:%S') - WARNING: pre-run git pull/rebase failed; continuing with the existing local checkout" >> "$LOG_FILE"
+        fi
+    else
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - WARNING: pre-run git fetch failed; continuing with the existing local checkout" >> "$LOG_FILE"
+    fi
+fi
+
+# Sync dependencies only when requirements.txt changes (sha256 stamp).
+REQ_HASH=$(sha256sum "$APP_DIR/source/requirements.txt" 2>/dev/null | awk '{print $1}')
+STAMP_HASH=""
+if [ -f "$APP_DIR/venv/.requirements.sha256" ]; then
+    STAMP_HASH=$(cat "$APP_DIR/venv/.requirements.sha256" 2>/dev/null || true)
+fi
+if [ -n "$REQ_HASH" ] && [ "$REQ_HASH" != "$STAMP_HASH" ]; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - requirements.txt changed, syncing dependencies" >> "$LOG_FILE"
+    if PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 timeout 300 "$APP_DIR/venv/bin/pip" install -r "$APP_DIR/source/requirements.txt" >> "$LOG_FILE" 2>&1; then
+        REQ_TMP="$APP_DIR/venv/.requirements.sha256.tmp.$$"
+        if printf '%s\n' "$REQ_HASH" > "$REQ_TMP" && mv -f "$REQ_TMP" "$APP_DIR/venv/.requirements.sha256"; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') - Dependencies synced" >> "$LOG_FILE"
+        else
+            rm -f "$REQ_TMP"
+            echo "$(date '+%Y-%m-%d %H:%M:%S') - WARNING: could not write requirements stamp; next run will retry" >> "$LOG_FILE"
+        fi
+    else
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - WARNING: pip install failed; keeping old requirements stamp so next run retries" >> "$LOG_FILE"
+    fi
 fi
 
 source "$APP_DIR/venv/bin/activate"
@@ -809,6 +854,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/opt/rjsxrd /var/log/rjsxrd
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+TimeoutStartSec=45min
 
 [Install]
 WantedBy=multi-user.target

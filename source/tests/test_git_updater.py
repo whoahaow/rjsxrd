@@ -256,6 +256,39 @@ class TestPull:
         assert calls[3].args[0] == ["git", "clean", "-fd"]
         assert calls[4].args[0] == ["git", "pull", "--rebase", "origin", "main"]
 
+    def test_pull_recovers_when_retry_after_unstaged_changes_conflicts(
+        self, mock_subprocess_run, updater
+    ):
+        """A retry that hits a conflict must not leak CalledProcessError."""
+        mock_subprocess_run.side_effect = [
+            make_result(0, stdout="main\n"),  # rev-parse
+            subprocess.CalledProcessError(
+                1,
+                ["git", "pull", "--rebase", "origin", "main"],
+                stderr="Cannot pull with rebase: You have unstaged changes.",
+            ),
+            make_result(0),  # reset --hard HEAD
+            make_result(0),  # clean -fd
+            subprocess.CalledProcessError(
+                1,
+                ["git", "pull", "--rebase", "origin", "main"],
+                stderr="CONFLICT (content): Merge conflict",
+            ),
+            make_result(0),  # rebase --abort
+            make_result(0),  # fetch origin
+            make_result(0),  # reset --hard origin/main
+        ]
+
+        updater.pull()
+
+        calls = [c.args[0] for c in mock_subprocess_run.call_args_list]
+        assert calls[2] == ["git", "reset", "--hard", "HEAD"]
+        assert calls[3] == ["git", "clean", "-fd"]
+        assert calls[4] == ["git", "pull", "--rebase", "origin", "main"]
+        assert calls[5] == ["git", "rebase", "--abort"]
+        assert calls[6] == ["git", "fetch", "origin"]
+        assert calls[7] == ["git", "reset", "--hard", "origin/main"]
+
     def test_pull_aborts_incomplete_rebase_and_cleans_dir(
         self, mock_subprocess_run, updater, tmp_path
     ):

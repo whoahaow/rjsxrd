@@ -148,6 +148,17 @@ class GitUpdater:
         except Exception as e:
             log(f"Warning: could not verify or update git remote origin: {e}")
 
+    def _reset_to_remote(self, branch: str, stderr: str) -> None:
+        """Abort any rebase and reset to the remote branch after a failed pull."""
+        log(
+            f"Pull/rebase failed ({stderr.strip()[-200:]}) — "
+            f"resetting to origin/{branch} (safe — only auto commits lost)"
+        )
+        self._abort_incomplete_rebase(force=True)
+        self._run_git("fetch", "origin", check=False)
+        self._run_git("reset", "--hard", f"origin/{branch}", check=False)
+        log(f"Reset to origin/{branch}")
+
     def pull(self, branch: str | None = None) -> None:
         """Pull latest changes from remote with rebase."""
         self._abort_incomplete_rebase()
@@ -166,23 +177,17 @@ class GitUpdater:
                 log("Warning: Had unstaged changes, resetting to clean state...")
                 self._run_git("reset", "--hard", "HEAD", check=False)
                 self._run_git("clean", "-fd", check=False)
-                # Try pull again
-                self._run_git("pull", "--rebase", "origin", branch)
-                log("Pull successful after reset")
+                # Try pull again; a conflict here takes the same recovery path.
+                try:
+                    self._run_git("pull", "--rebase", "origin", branch)
+                    log("Pull successful after reset")
+                except subprocess.CalledProcessError as retry_error:
+                    self._reset_to_remote(branch, retry_error.stderr or "")
             else:
                 # Rebase conflict or other failure — likely caused by force-push
                 # squashing auto commits on remote. Since this machine only ever
                 # creates auto commits, it's safe to reset to remote state.
-                # Abort any active rebase first so .git/rebase-merge does not
-                # leave HEAD detached and block all future runs.
-                log(
-                    f"Pull/rebase failed ({e.stderr.strip()[-200:]}) — "
-                    f"resetting to origin/{branch} (safe — only auto commits lost)"
-                )
-                self._abort_incomplete_rebase(force=True)
-                self._run_git("fetch", "origin", check=False)
-                self._run_git("reset", "--hard", f"origin/{branch}", check=False)
-                log(f"Reset to origin/{branch}")
+                self._reset_to_remote(branch, e.stderr or "")
 
     def stage_files(self, file_pairs: list[tuple[str, str]]) -> None:
         """Stage generated config files and updated source configs."""

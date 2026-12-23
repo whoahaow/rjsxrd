@@ -23,7 +23,7 @@ pytest --cov=fetchers --cov=utils  # With a coverage report
 ```
 
 Every test module declares its marker (`pytestmark`), so `-m unit` and
-`-m integration` actually select something: 1571 and 15 tests out of 1586
+`-m integration` actually select something: 1574 and 15 tests out of 1589
 (measured with `pytest --collect-only -q` under each marker). Only the two
 modules that reach the network and skip themselves when it is unavailable
 (`test_fetcher.py`, `test_ip_checker.py`) carry `integration`. Pure logic needs
@@ -37,7 +37,7 @@ third network call, the case fails on `seen == []` instead of passing quietly.
 
 ## Test structure
 
-**1586 tests** in 46 files. A full run takes around 70–80 seconds on the
+**1589 tests** in 46 files. A full run takes around 70–80 seconds on the
 development machine (Windows, Python 3.12); the time depends on disk and machine
 load, so measure with `pytest -q` on your own machine.
 
@@ -58,7 +58,7 @@ load, so measure with `pytest -q` on your own machine.
 | `test_logger.py` | 30 | Logging, levels, format |
 | `test_yaml_converter.py` | 33 | Clash/Surge YAML to VPN URL conversion |
 | `test_smart_eta.py` | 27 | SmartETA: 3-way estimate (window, global, EMA) + timeout floor |
-| `test_git_updater.py` | 41 | GitUpdater: init, pull, stage, commit, push, retry |
+| `test_git_updater.py` | 42 | GitUpdater: init, pull (including dirty-tree + conflict recovery), stage, commit, push, retry |
 | `test_simple_tester.py` | 25 | `extract_host_port` + `SimpleTester` (TCP ping) |
 | `test_process_registry.py` | 25 | ProcessRegistry, cleanup, callbacks |
 | `test_git_auto_cleaner.py` | 24 | Auto-cleaning of auto-commits |
@@ -86,7 +86,7 @@ load, so measure with `pytest -q` on your own machine.
 | `test_progress.py` | 6 | tqdm consolidation |
 | `test_docs_figures.py` | 7 | Docs figures match the collected suite: its totals, the per-file table, the README trees, and the coverage rows with their anchor |
 | `test_module_size.py` | 4 | Module ceiling and the debt budget: the ceiling covers the whole tree, a budget only shrinks |
-| `test_main.py` | 9 | Upload-path guards and the deferred SDK import in the entry point |
+| `test_main.py` | 11 | Upload-path guards, the deferred SDK import, and skipping the initial `pull()` when `RJXRD_PULLED_IN_WRAPPER=1` |
 | `test_telegram_proxy_processor.py` | 3 | Writing MTProto/SOCKS5 proxies to files |
 | `test_purge_stale_urls.py` | 3 | Cache loading in `scripts/purge_stale_urls.py` |
 

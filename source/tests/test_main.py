@@ -119,6 +119,41 @@ class TestUploadPathGuards:
         ):
             assert _run_pipeline(use_git=True, dry_run=True) is True
 
+    def test_wrapper_pull_skips_initial_pull_but_configures_git(self, monkeypatch):
+        """run.sh already pulled; main still configures git but skips pull()."""
+        monkeypatch.setenv("RJXRD_PULLED_IN_WRAPPER", "1")
+        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+        updater = MagicMock()
+        updater.commit_and_push_files.return_value = True
+
+        with (
+            patch.object(main, "process_all_configs", return_value=FILE_PAIRS),
+            patch.object(main, "log"),
+            patch("utils.git_updater.GitUpdater", return_value=updater),
+        ):
+            assert _run_pipeline(use_git=True) is True
+
+        updater.configure_git.assert_called_once()
+        updater.pull.assert_not_called()
+        updater.commit_and_push_files.assert_called_once_with(FILE_PAIRS)
+
+    def test_without_wrapper_env_still_calls_initial_pull(self, monkeypatch):
+        """Direct python main.py --use-git keeps pull() as the fallback."""
+        monkeypatch.delenv("RJXRD_PULLED_IN_WRAPPER", raising=False)
+        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+        updater = MagicMock()
+        updater.commit_and_push_files.return_value = True
+
+        with (
+            patch.object(main, "process_all_configs", return_value=FILE_PAIRS),
+            patch.object(main, "log"),
+            patch("utils.git_updater.GitUpdater", return_value=updater),
+        ):
+            assert _run_pipeline(use_git=True) is True
+
+        updater.configure_git.assert_called_once()
+        updater.pull.assert_called_once()
+
 
 class TestAutoRemoveDeadUrlsArgs:
     """CLI argument parsing for auto-removing dead URLs and failure threshold."""

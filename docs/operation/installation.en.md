@@ -92,7 +92,7 @@ For hourly config updates, a VPS with the `source/scripts/setup-vps.sh` script i
 2. The script will install Python, dependencies, Xray-core, and set up cron
 3. Cron run: `python main.py --use-git --no-proxy-check` every hour
 
-The `rjsxrd.service` unit runs with `PrivateTmp=true`, `NoNewPrivileges=true`, `ProtectSystem=strict`, `ReadWritePaths=/opt/rjsxrd /var/log/rjsxrd`, and `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`; `ProtectHome` is left unset so the service user's SSH keys and git config keep working.
+The `rjsxrd.service` unit runs with `PrivateTmp=true`, `NoNewPrivileges=true`, `ProtectSystem=strict`, `ReadWritePaths=/opt/rjsxrd /var/log/rjsxrd`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`, and `TimeoutStartSec=45min`; `ProtectHome` is left unset so the service user's SSH keys and git config keep working. The generated `/opt/rjsxrd/run.sh` keeps its `flock` lock at `/opt/rjsxrd/.rjsxrd.lock` (shared by systemd and manual runs, unlike isolated `/tmp`), performs the git-mode pre-run `fetch` + `pull --rebase`, and syncs `source/requirements.txt` into `venv` only when its sha256 stamp changes.
 
 **Note:** GitHub Actions is used as a fallback channel (every 2 days). The main pipeline runs on the VPS.
 
